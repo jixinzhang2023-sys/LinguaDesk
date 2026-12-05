@@ -1,0 +1,80 @@
+param(
+    [Parameter(Mandatory = $true)][ValidateSet('Install', 'Uninstall', 'Verify')][string]$Action
+)
+
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/Authenticode.ps1"
+$expectedSha256 = '@PUBLISHER_SHA256@'
+$expectedThumbprint = '@PUBLISHER_SHA1@'
+
+function Test-ReleaseFiles([switch]$AllowUntrustedRoot) {
+    foreach ($name in @('linguadesk.exe', '@NSIS@', '@MSI@')) {
+        Assert-ReleaseSignature (Join-Path $PSScriptRoot $name) $expectedSha256 -AllowUntrustedRoot:$AllowUntrustedRoot
+    }
+}
+
+try {
+    if ($Action -ne 'Uninstall') {
+        $cerPath = Join-Path $PSScriptRoot 'LinguaDesk-Publisher.cer'
+        if ((Get-FileHash -LiteralPath $cerPath -Algorithm SHA256).Hash -ne $expectedSha256) {
+            throw 'Publisher CER fingerprint mismatch. Obtain the original release from the developer.'
+        }
+        $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cerPath)
+        if ($certificate.HasPrivateKey -or $certificate.Thumbprint -ne $expectedThumbprint -or
+            (Get-CertificateSha256 $certificate) -ne $expectedSha256) {
+            throw 'Unexpected publisher certificate.'
+        }
+        Test-ReleaseFiles -AllowUntrustedRoot
+        if ($Action -eq 'Verify') { return }
+    }
+
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $argumentLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -Action {1}' -f $PSCommandPath, $Action
+        $process = Start-Process -FilePath $powershell -Verb RunAs -ArgumentList $argumentLine -Wait -PassThru
+        exit $process.ExitCode
+    }
+
+    $storePath = "Cert:/LocalMachine/Root/$expectedThumbprint"
+    $installed = Get-Item -LiteralPath $storePath -ErrorAction SilentlyContinue
+    if ($installed -and (Get-CertificateSha256 $installed) -ne $expectedSha256) { throw 'Stored certificate fingerprint mismatch.' }
+
+    if ($Action -eq 'Uninstall') {
+        if (-not $installed) { Write-Host 'LinguaDesk certificate is already absent from LocalMachine Root.'; return }
+        Write-Host "Remove LinguaDesk publisher trust for all users: $expectedSha256"
+        if ((Read-Host 'Type REMOVE to confirm') -cne 'REMOVE') { throw 'Cancelled.' }
+        Remove-Item -LiteralPath $storePath
+        if (Test-Path -LiteralPath $storePath) { throw 'Certificate still present in LocalMachine Root.' }
+        Write-Host 'Removed the project certificate from LocalMachine Root.'
+        return
+    }
+
+    if ($installed) {
+        Test-ReleaseFiles
+        Write-Host 'This exact certificate is already trusted. No changes made.'
+        return
+    }
+
+    Write-Host 'Trusting this self-signed publisher in LocalMachine Root affects all users and future files signed by its key.'
+    Write-Host 'The publisher identity is not confirmed by a public certificate authority.'
+    Write-Host "Expected publisher SHA-256 fingerprint: $expectedSha256"
+    $confirmed = (Read-Host 'Paste the SHA-256 fingerprint obtained independently from the developer, or press Enter to cancel').Trim()
+    if ($confirmed -ne $expectedSha256) { throw 'Cancelled or fingerprint mismatch.' }
+
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
+    try {
+        $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        # Use the certificate object verified above, rather than reopening a mutable file.
+        $store.Add($certificate)
+        try { Test-ReleaseFiles }
+        catch { $store.Remove($certificate); throw }
+    } finally { $store.Close() }
+    Write-Host 'LinguaDesk publisher trusted. All three Authenticode signatures passed Windows verification.'
+    Write-Host 'Press Enter to close this window.'
+    $null = Read-Host
+} catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+}

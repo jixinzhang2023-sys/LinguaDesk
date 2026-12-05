@@ -1,0 +1,16 @@
+# LinguaDesk @VERSION@ · Windows x64 自签名发行
+
+发行者公开证书 `LinguaDesk-Publisher.cer` 的 SHA-256 指纹如下，到期日为 @EXPIRES@。
+
+```
+@PUBLISHER_SHA256@
+```
+
+1. 从可信的开发者渠道取得完整发行目录。通过另一个可信渠道核对上面的证书指纹和 `SHA256SUMS.txt` 的哈希，再按清单核对文件。压缩包内的文件和清单可以被同时替换，单靠它们无法确认发行者身份。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\文件名` 核对单个文件。
+2. 如果你决定信任该发行者，双击 `Install-Certificate.bat`，同意 Windows 的 UAC 提示，并粘贴独立取得的 SHA-256 指纹。脚本在导入前核对 CER 和三个程序签名，导入后要求 Windows 完整验证三者通过。相同证书已经导入时只做验证。验证成功后脚本会提示完成。
+3. 双击 `@NSIS@` 或 `@MSI@` 安装，任选一种。若旧版出现升级冲突，先从 Windows「已安装的应用」卸载旧版，再安装新版。请按自己的数据保留需求选择卸载选项。
+4. 若要取消对该发行者的信任，双击 `Uninstall-Certificate.bat`，确认 UAC 后输入 `REMOVE`。脚本仅删除本机受信任根中与本发行证书指纹精确匹配的证书，软件卸载请使用 Windows「已安装的应用」。取消信任可能影响同一证书签署的旧版和新版。
+
+**信任风险。** 自签名证书没有独立 CA 为发行者身份背书。信任会存入 `LocalMachine\Root`，对本机所有用户生效。该私钥今后签出的其他程序也可能获得信任。只有在确认来源、证书指纹及文件哈希后才导入。遇到 Defender、SmartScreen、智能应用控制或企业策略拦截时，请遵守系统提示。批处理仅对其 PowerShell 进程指定脚本执行选项。UAC 和 Windows 防护设置保持原状。
+
+发行目录只包含公开 CER。私钥由开发者 Windows 账户持有。程序与安装包使用 SHA-256 Authenticode 签名，本版本未使用时间戳。证书到期后可能需要新的证书与重新签名的软件包。

@@ -1,0 +1,449 @@
+[
+  {
+    "event_id": "id-1",
+    "session": {
+      "audio": {
+        "input": {
+          "format": {
+            "sample_rate": 16000,
+            "type": "pcm"
+          },
+          "turn_detection": {
+            "silence_duration_ms": 2500,
+            "threshold": 0.5,
+            "type": "speaker_detection"
+          }
+        },
+        "output": {
+          "format": {
+            "sample_rate": 24000,
+            "type": "pcm"
+          }
+        }
+      },
+      "id": "id-2",
+      "input_modalities": [
+        "audio"
+      ],
+      "model": "qwen3.8-livetranslate-flash-realtime",
+      "object": "realtime.session",
+      "output_modalities": [
+        "text",
+        "audio"
+      ],
+      "translation": {
+        "language": "en"
+      }
+    },
+    "type": "session.created"
+  },
+  {
+    "event_id": "id-3",
+    "session": {
+      "audio": {
+        "input": {
+          "format": {
+            "sample_rate": 16000,
+            "type": "pcm"
+          },
+          "turn_detection": {
+            "create_response": true,
+            "interrupt_response": true,
+            "threshold": 0.5,
+            "type": "speaker_detection"
+          }
+        },
+        "output": {
+          "format": {
+            "sample_rate": 24000,
+            "type": "pcm"
+          }
+        }
+      },
+      "id": "id-2",
+      "input_modalities": [
+        "audio"
+      ],
+      "model": "qwen3.8-livetranslate-flash-realtime",
+      "object": "realtime.session",
+      "output_modalities": [
+        "text"
+      ],
+      "translation": {
+        "language": "zh"
+      },
+      "turn_detection": {
+        "create_response": true,
+        "interrupt_response": true,
+        "threshold": 0.5,
+        "type": "speaker_detection"
+      }
+    },
+    "type": "session.updated"
+  },
+  {
+    "audio_start_ms": 0,
+    "event_id": "id-4",
+    "item_id": "id-5",
+    "speaker_id": 1,
+    "type": "input_audio_buffer.speech_started"
+  },
+  {
+    "event_id": "id-6",
+    "item": {
+      "content": [
+        {
+          "type": "input_audio"
+        }
+      ],
+      "id": "id-5",
+      "object": "realtime.item",
+      "role": "assistant",
+      "status": "in_progress",
+      "type": "message"
+    },
+    "type": "conversation.item.created"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-7",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "event_id": "id-8",
+    "response": {
+      "conversation_id": "id-9",
+      "id": "id-10",
+      "modalities": [
+        "[redacted]"
+      ],
+      "object": "realtime.response",
+      "output": [],
+      "output_audio_format": "[redacted]",
+      "status": "in_progress"
+    },
+    "type": "response.created"
+  },
+  {
+    "event_id": "id-11",
+    "item": {
+      "content": [],
+      "id": "id-12",
+      "object": "realtime.item",
+      "role": "assistant",
+      "status": "in_progress",
+      "type": "message"
+    },
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.output_item.added"
+  },
+  {
+    "event_id": "id-13",
+    "item": {
+      "content": [],
+      "id": "id-12",
+      "object": "realtime.item",
+      "role": "assistant",
+      "status": "in_progress",
+      "type": "message"
+    },
+    "previous_item_id": "id-5",
+    "type": "conversation.item.created"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-14",
+    "item_id": "id-12",
+    "output_index": 0,
+    "part": {
+      "text": "[redacted]",
+      "type": "text"
+    },
+    "response_id": "id-10",
+    "type": "response.content_part.added"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-15",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-16",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-17",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-18",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-19",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-20",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.inference_unit_finished"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-21",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-22",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-23",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-24",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-25",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-26",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-27",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-28",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-29",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-30",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.inference_unit_finished"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-31",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-32",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-33",
+    "item_id": "id-5",
+    "obfuscation": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-34",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "delta": "[redacted]",
+    "event_id": "id-35",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.text.delta"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-36",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.inference_unit_finished"
+  },
+  {
+    "audio_end_ms": 4000,
+    "event_id": "id-37",
+    "item_id": "id-5",
+    "type": "input_audio_buffer.speech_stopped"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-38",
+    "item_id": "id-5",
+    "transcript": "[redacted]",
+    "type": "conversation.item.input_audio_transcription.completed"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-39",
+    "item_id": "id-12",
+    "output_index": 0,
+    "response_id": "id-10",
+    "text": "[redacted]",
+    "type": "response.text.done"
+  },
+  {
+    "content_index": 0,
+    "event_id": "id-40",
+    "item_id": "id-12",
+    "output_index": 0,
+    "part": {
+      "text": "[redacted]",
+      "type": "text"
+    },
+    "response_id": "id-10",
+    "type": "response.content_part.done"
+  },
+  {
+    "event_id": "id-41",
+    "item": {
+      "content": [
+        {
+          "text": "[redacted]",
+          "type": "text"
+        }
+      ],
+      "id": "id-12",
+      "object": "realtime.item",
+      "role": "assistant",
+      "status": "completed",
+      "type": "message"
+    },
+    "output_index": 0,
+    "response_id": "id-10",
+    "type": "response.output_item.done"
+  },
+  {
+    "event_id": "id-42",
+    "response": {
+      "conversation_id": "id-43",
+      "id": "id-10",
+      "modalities": [
+        "[redacted]"
+      ],
+      "object": "realtime.response",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "[redacted]",
+              "type": "text"
+            }
+          ],
+          "id": "id-12",
+          "object": "realtime.item",
+          "role": "assistant",
+          "status": "completed",
+          "type": "message"
+        }
+      ],
+      "status": "completed",
+      "usage": {
+        "input_tokens": 75,
+        "input_tokens_details": {
+          "audio_tokens": 28,
+          "text_tokens": 47
+        },
+        "output_tokens": 16,
+        "output_tokens_details": {
+          "text_tokens": 16
+        },
+        "total_tokens": 91
+      }
+    },
+    "type": "response.done"
+  },
+  {
+    "event_id": "id-44",
+    "type": "session.finished"
+  }
+]

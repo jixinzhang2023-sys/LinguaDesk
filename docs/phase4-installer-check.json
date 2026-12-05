@@ -1,0 +1,10 @@
+{
+  "upgrade_exit": 0,
+  "upgraded_version": "0.4.0",
+  "uninstall_launcher_exit": 0,
+  "application_removed": true,
+  "database_preserved": true,
+  "restore_exit": 0,
+  "restored_version": "0.3.0",
+  "restore_preserved_data": true
+}

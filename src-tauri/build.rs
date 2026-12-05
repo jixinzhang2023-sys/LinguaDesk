@@ -1,0 +1,31 @@
+fn main() {
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "get_state",
+            "playback_devices",
+            "audio_options",
+            "consent_status",
+            "save_audio",
+            "live_action",
+            "mute_microphone",
+            "glossary",
+            "save_glossary",
+            "history_enabled",
+            "set_history",
+            "history_list",
+            "history_detail",
+            "delete_history",
+            "export_history",
+            "display_action",
+            "update_overlay",
+            "save_shortcuts",
+            "save_theme",
+            "cloud_settings",
+            "save_cloud",
+            "edit_cloud_key",
+            "test_cloud",
+            "cancel_probe",
+        ]),
+    ))
+    .expect("failed to build desktop permissions");
+}

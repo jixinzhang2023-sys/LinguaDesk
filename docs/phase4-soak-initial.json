@@ -1,0 +1,77 @@
+{
+  "completed": false,
+  "connections": 1,
+  "elapsed_seconds": 540,
+  "empty_final_events": 14,
+  "final_translations": 40,
+  "samples": [
+    {
+      "connections": 1,
+      "finals": 5,
+      "minute": 1,
+      "seconds_since_final": 4,
+      "working_set": 15880192
+    },
+    {
+      "connections": 1,
+      "finals": 10,
+      "minute": 2,
+      "seconds_since_final": 4,
+      "working_set": 15978496
+    },
+    {
+      "connections": 1,
+      "finals": 15,
+      "minute": 3,
+      "seconds_since_final": 4,
+      "working_set": 16015360
+    },
+    {
+      "connections": 1,
+      "finals": 20,
+      "minute": 4,
+      "seconds_since_final": 4,
+      "working_set": 16130048
+    },
+    {
+      "connections": 1,
+      "finals": 26,
+      "minute": 5,
+      "seconds_since_final": 4,
+      "working_set": 16199680
+    },
+    {
+      "connections": 1,
+      "finals": 30,
+      "minute": 6,
+      "seconds_since_final": 4,
+      "working_set": 16236544
+    },
+    {
+      "connections": 1,
+      "finals": 33,
+      "minute": 7,
+      "seconds_since_final": 4,
+      "working_set": 16248832
+    },
+    {
+      "connections": 1,
+      "finals": 36,
+      "minute": 8,
+      "seconds_since_final": 14,
+      "working_set": 16269312
+    },
+    {
+      "connections": 1,
+      "finals": 40,
+      "minute": 9,
+      "seconds_since_final": 4,
+      "working_set": 16293888
+    }
+  ],
+  "usage": {
+    "inputTokens": 2882,
+    "outputTokens": 431,
+    "totalTokens": 3313
+  }
+}

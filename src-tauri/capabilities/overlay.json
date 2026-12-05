@@ -1,0 +1,12 @@
+{
+  "identifier": "overlay",
+  "description": "Overlay can read state, receive backend events and drag or resize its own window",
+  "windows": ["overlay"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "allow-get-state"
+  ]
+}

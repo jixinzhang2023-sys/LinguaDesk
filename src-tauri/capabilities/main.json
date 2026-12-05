@@ -1,0 +1,19 @@
+{
+  "identifier": "main",
+  "description": "Main shell reads state and controls desktop settings",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-mute-microphone",
+    "allow-consent-status",
+    "allow-glossary","allow-save-glossary",
+    "allow-history-enabled","allow-set-history","allow-history-list","allow-history-detail","allow-delete-history","allow-export-history",
+    "allow-get-state","allow-playback-devices","allow-audio-options","allow-save-audio","allow-live-action","allow-display-action",
+    "allow-update-overlay",
+    "allow-save-shortcuts",
+    "allow-save-theme","allow-cloud-settings","allow-save-cloud","allow-edit-cloud-key","allow-test-cloud","allow-cancel-probe"
+  ]
+}
+
+
