@@ -1,6 +1,6 @@
 # LinguaDesk · Phase 4
 
-Windows 11 桌面实时语音翻译。当前候选版本 1.0.0 以 prd.md v1.3 为基线。先在 Settings 配置百炼和热词，再从 Live Subtitles 选择系统声音或麦克风，阅读首次音频处理说明后开始。History 可开启本地字幕保存并管理或导出会话。稳定性验证见 [Phase 4 验收记录](docs/PHASE4.md)，历史版本见 [Phase 3 交付记录](docs/PHASE3.md)。
+Windows 11 桌面实时语音翻译。当前候选版本 1.0.0 以 prd.md 为基线。先在 Settings 配置百炼和热词，再从 Live Subtitles 选择系统声音或麦克风，阅读首次音频处理说明后开始。History 可开启本地字幕保存并管理或导出会话。稳定性验证见 [Phase 4 验收记录](docs/PHASE4.md)，历史版本见 [Phase 3 交付记录](docs/PHASE3.md)。
 
 连接意外中断后最多退避重连三次；会话接近时长或用量阈值时自动轮换。重连期间的音频不会积压补发，字幕可能缺失。系统休眠或唤醒后需要手动继续。页面用量来自百炼真实 `response.done`，单连接取最新累计值，轮换后汇总；它不是费用估算，暂停后重新开始会重新统计用量。
 
