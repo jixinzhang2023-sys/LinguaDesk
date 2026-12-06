@@ -21,6 +21,8 @@ export interface Segment {
   sourceFinal: boolean;
   translationFinal: boolean;
 }
+export type AudioSource = "system" | "microphone";
+
 export interface LiveView {
   usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null;
   connections: number;
@@ -30,6 +32,7 @@ export interface LiveView {
   level: number;
   connected: boolean;
   microphone: boolean;
+  activeInput: { source: AudioSource; device: { id: string; name: string } } | null;
   muted: boolean;
   error: string;
   segments: Segment[];

@@ -3,31 +3,39 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ControlsProps } from "../../components/OverlayControls";
 import { Transcript, phaseLabel } from "../../components/Transcript";
 import { errorText } from "../../stores/desktop";
+import type { AudioSource } from "../../types/desktop";
 interface Options {
-  source: "system" | "microphone";
+  source: AudioSource;
   device: string;
   threshold: number;
   gate: boolean;
 }
+interface AudioSettings extends Options {
+  editing: boolean;
+}
+interface Consent {
+  source: AudioSource;
+  host: string;
+}
 export function SessionControls({ state, run }: ControlsProps) {
   const live = state.live;
   const active = !["", "idle", "paused"].includes(live.phase);
-  const [options, setOptions] = useState<Options>();
+  const [options, setOptions] = useState<AudioSettings>();
   const [devices, setDevices] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
   const consentDialog = useRef<HTMLDialogElement>(null);
-  const [host, setHost] = useState("");
+  const [consent, setConsent] = useState<Consent>();
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState("");
   const [refresh, setRefresh] = useState(0);
   const source = options?.source;
   const microphone = source === "microphone";
   useEffect(() => {
-    void invoke<Options>("audio_options")
+    void invoke<AudioSettings>("audio_options")
       .then(setOptions)
       .catch((e) => setError(errorText(e)));
-    void invoke<{ config: { targetLanguage: string; host: string } }>("cloud_settings")
-      .then((s) => { setTarget(s.config.targetLanguage); setHost(s.config.host); })
+    void invoke<{ config: { targetLanguage: string } }>("cloud_settings")
+      .then((s) => setTarget(s.config.targetLanguage))
       .catch((e) => setError(errorText(e)));
   }, []);
   useEffect(() => {
@@ -40,17 +48,43 @@ export function SessionControls({ state, run }: ControlsProps) {
       .catch((e) => current && setError(errorText(e)));
     return () => { current = false; };
   }, [source, refresh]);
-  function action(action: string, consent = false) {
+  function changeAudioSettings(update: () => Promise<AudioSettings>) {
     void run(async () => {
       setBusy(true);
       try {
-      if ((action === "start" || action === "monitor") && options)
-        await invoke("save_audio", { options });
-      if (action === "start" && !consent && !await invoke<boolean>("consent_status", { source })) {
-        consentDialog.current?.showModal();
-        return;
-      }
-      await invoke("live_action", { action, consent });
+        setOptions(await update());
+      } catch (e) {
+        if (typeof e === "object" && e !== null && "code" in e && e.code === "Storage") {
+          throw new Error("无法写入音频设置，请检查本机存储后重试。");
+        }
+        throw e;
+      } finally { setBusy(false); }
+    });
+  }
+  function updateAudio(editing: boolean) {
+    changeAudioSettings(() => invoke<AudioSettings>("edit_audio", { editing }));
+  }
+  function saveAudio() {
+    if (!options) return;
+    changeAudioSettings(async () => {
+      const { source, device, threshold, gate } = options;
+      await invoke("save_audio", { options: { source, device, threshold, gate } });
+      return { source, device, threshold, gate, editing: false };
+    });
+  }
+  function action(action: string, confirmed?: Consent) {
+    void run(async () => {
+      setBusy(true);
+      try {
+        if (action === "start" && !confirmed) {
+          const status = await invoke<{ scope: Consent; required: boolean }>("consent_status");
+          if (status.required && consentDialog.current) {
+            setConsent(status.scope);
+            consentDialog.current.showModal();
+            return;
+          }
+        }
+        await invoke("live_action", { action, consent: confirmed });
       } finally { setBusy(false); }
     });
   }
@@ -58,7 +92,7 @@ export function SessionControls({ state, run }: ControlsProps) {
     <>
       <section className="card">
         <h3>音频输入</h3>
-        <fieldset disabled={active || busy || !options}>
+        <fieldset disabled={active || busy || !options?.editing}>
           <label>
             音频来源
             <select value={source ?? "system"} onChange={(e) => {
@@ -115,7 +149,21 @@ export function SessionControls({ state, run }: ControlsProps) {
             />
           </label>
         </fieldset>
+        <div className="button-row">
+          {options?.editing ? (
+            <>
+              <button disabled={active || busy} onClick={saveAudio}>保存音频设置</button>
+              <button disabled={active || busy} onClick={() => updateAudio(false)}>放弃修改，使用上次设置</button>
+            </>
+          ) : (
+            <button disabled={active || busy || !options} onClick={() => updateAudio(true)}>更改音频设置</button>
+          )}
+        </div>
+        {options?.editing && <p role="status">音频设置待确认。保存或放弃修改后，才能从页面、托盘或快捷键启动。</p>}
         <p>自动识别 → {target || "…"}　·　16 kHz 单声道</p>
+        <p>实际音频输入 {live.activeInput
+          ? `${live.activeInput.source === "microphone" ? "麦克风" : "系统声音"} · ${live.activeInput.device.name}`
+          : "未打开设备"}</p>
         <p>
           {phaseLabel[live.phase]}　·　WebSocket{" "}
           {live.connected ? "已连接" : "未连接"}　·　{live.seconds} 秒
@@ -137,21 +185,22 @@ export function SessionControls({ state, run }: ControlsProps) {
         {error && <p role="alert">{error}</p>}
         <dialog ref={consentDialog} className="privacy-dialog" aria-labelledby="privacy-title">
           <h2 id="privacy-title">确认音频处理</h2>
-          <p>开始后将{microphone ? "麦克风音频" : "系统声音"}发送至阿里云百炼进行实时翻译，可能产生费用。</p>
-          <p className="muted">工作空间 {host || "尚未配置"}</p>
+          <p>开始后将{consent?.source === "microphone" ? "麦克风音频" : "系统声音"}发送至阿里云百炼进行实时翻译，可能产生费用。</p>
+          <p className="muted">工作空间 {consent?.host}</p>
           <p>原始音频在内存中处理。字幕历史默认关闭，可在 History 开启。暂停或停止会结束音频发送。网络恢复时会自动重连，休眠恢复后需要手动开始。</p>
           <div className="button-row">
             <button onClick={() => consentDialog.current?.close()}>取消</button>
-            <button className="primary" disabled={busy} onClick={() => {
+            <button className="primary" disabled={busy || !consent} onClick={() => {
+              if (!consent) return;
               consentDialog.current?.close();
-              action("start", true);
+              action("start", consent);
             }}>同意并开始</button>
           </div>
         </dialog>
         <div className="button-row">
           <button
             className="primary"
-            disabled={active || busy || !options}
+            disabled={active || busy || !options || options.editing}
             onClick={() => action("start")}
           >
             {live.phase === "paused" ? "继续" : "开始"}
@@ -171,7 +220,7 @@ export function SessionControls({ state, run }: ControlsProps) {
             停止
           </button>
           <button
-            disabled={active || busy || !options}
+            disabled={active || busy || !options || options.editing}
             onClick={() => action("monitor")}
           >
             仅测试电平

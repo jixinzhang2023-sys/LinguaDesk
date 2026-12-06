@@ -55,7 +55,7 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut) {
     if let Some(index) = keys.iter().position(|k| k == shortcut) {
         match index {
             0 => {
-                if let Err(e) = crate::live::act(app, "toggle", false) {
+                if let Err(e) = crate::live::act(app, "toggle", None) {
                     crate::notify(app, &e.to_string());
                     crate::show_main(app);
                 }
@@ -72,7 +72,7 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut) {
                 }
             }
             4 => {
-                if let Err(e) = crate::live::act(app, "pause_resume", false) {
+                if let Err(e) = crate::live::act(app, "pause_resume", None) {
                     crate::notify(app, &e.to_string());
                 }
             }

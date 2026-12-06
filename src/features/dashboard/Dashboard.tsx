@@ -27,8 +27,8 @@ export function Dashboard({
         <section className="card metric">
           <Monitor />
           <span>音频来源</span>
-          <strong>{live.phase ? (live.microphone ? "麦克风" : "系统声音") : "系统声音 / 麦克风"}</strong>
-          <small>{live.muted ? "麦克风已静音" : "Windows 音频采集"}</small>
+          <strong>{live.activeInput ? (live.activeInput.source === "microphone" ? "麦克风" : "系统声音") : "未打开设备"}</strong>
+          {live.activeInput && <small>{live.activeInput.device.name}{live.muted ? " · 已静音" : ""}</small>}
         </section>
         <section className="card metric">
           <AudioLines />

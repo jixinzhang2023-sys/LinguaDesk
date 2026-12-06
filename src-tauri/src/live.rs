@@ -4,14 +4,19 @@ use crate::{
         error::{AppError, Result},
         state::AppState,
     },
+    database::Database,
     history::Recording,
     qwen::{fail, Config},
     subtitles::{Segment, Transcript},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Mutex, time::Instant};
 use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, watch};
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,11 +29,18 @@ pub struct View {
     pub frozen: bool,
     pub connected: bool,
     pub microphone: bool,
+    pub active_input: Option<ActiveInput>,
     pub muted: bool,
     pub usage: Option<crate::session::Usage>,
     pub connections: u64,
     pub status: String,
 }
+#[derive(Clone, Serialize)]
+pub struct ActiveInput {
+    source: audio::Source,
+    device: audio::Endpoint,
+}
+
 #[derive(Default)]
 struct Session {
     control: Option<watch::Sender<String>>,
@@ -36,17 +48,12 @@ struct Session {
     display: View,
     text: Transcript,
     exit: bool,
+    monitoring: bool,
 }
 #[derive(Default)]
 pub struct Live(Mutex<Session>);
 pub fn suspend(app: &AppHandle) {
-    publish(app, |s| {
-        if let Some(control) = &s.control {
-            control.send_replace("pause".into());
-            s.display.phase = "stopping".into();
-            s.display.status = "Windows 已休眠或唤醒，请手动继续翻译".into();
-        }
-    });
+    publish(app, Session::suspend);
 }
 fn publish(app: &AppHandle, change: impl FnOnce(&mut Session)) {
     let live = app.state::<Live>();
@@ -109,6 +116,71 @@ struct CloudSession {
     phrases: BTreeMap<String, String>,
     recording_epoch: Option<u64>,
 }
+
+struct StartRequest {
+    options: Options,
+    cloud: Option<CloudSession>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct AudioSettings {
+    #[serde(flatten)]
+    options: Options,
+    #[serde(default)]
+    editing: bool,
+}
+impl AudioSettings {
+    fn read(db: &Database) -> Result<Self> {
+        Ok(db.get("audio_options")?.unwrap_or_default())
+    }
+
+    fn confirmed(db: &Database) -> Result<Options> {
+        let settings = Self::read(db)?;
+        if settings.editing {
+            return Err(fail("音频设置尚未确认，请在实时字幕页保存或放弃修改"));
+        }
+        settings.options.validate()?;
+        Ok(settings.options)
+    }
+}
+
+fn set_audio_editing(db: &Database, editing: bool) -> Result<AudioSettings> {
+    let mut settings = AudioSettings::read(db)?;
+    settings.editing = editing;
+    db.set("audio_options", &settings)?;
+    Ok(settings)
+}
+
+fn save_audio_settings(db: &Database, options: Options) -> Result<()> {
+    if !AudioSettings::read(db)?.editing {
+        return Err(fail("请先选择更改音频设置"));
+    }
+    options.validate()?;
+    db.set(
+        "audio_options",
+        &AudioSettings {
+            options,
+            editing: false,
+        },
+    )
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+pub struct Consent {
+    source: audio::Source,
+    host: String,
+}
+impl Consent {
+    fn key(&self) -> String {
+        format!("consent_v4_{}_{}", self.source.label(), self.host)
+    }
+}
+
+#[derive(Serialize)]
+pub struct ConsentStatus {
+    scope: Consent,
+    required: bool,
+}
 #[tauri::command]
 pub async fn playback_devices(source: Option<audio::Source>) -> Result<Vec<audio::Endpoint>> {
     tauri::async_runtime::spawn_blocking(move || audio::endpoints(source.unwrap_or_default()))
@@ -129,29 +201,44 @@ pub fn mute_microphone(app: AppHandle, muted: bool) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub fn audio_options(state: tauri::State<AppState>) -> Result<Options> {
-    Ok(state
-        .db
-        .lock()
-        .map_err(|_| AppError::State)?
-        .get("audio_options")?
-        .unwrap_or_default())
-}
-#[tauri::command]
-pub fn consent_status(state: tauri::State<AppState>, source: audio::Source) -> Result<bool> {
+pub fn audio_options(state: tauri::State<AppState>) -> Result<AudioSettings> {
     let db = state.db.lock().map_err(|_| AppError::State)?;
-    let config = db.get::<Config>("qwen_config")?.unwrap_or_default();
-    db.get::<bool>(&format!("consent_v4_{}_{}", source.label(), config.host))
-        .map(|value| value.unwrap_or(false))
+    AudioSettings::read(&db)
 }
 #[tauri::command]
-pub fn save_audio(state: tauri::State<AppState>, options: Options) -> Result<()> {
-    options.validate()?;
-    state
-        .db
-        .lock()
-        .map_err(|_| AppError::State)?
-        .set("audio_options", &options)
+pub fn consent_status(state: tauri::State<AppState>) -> Result<ConsentStatus> {
+    let db = state.db.lock().map_err(|_| AppError::State)?;
+    let options = AudioSettings::confirmed(&db)?;
+    let config: Config = db.get("qwen_config")?.unwrap_or_default();
+    config.validate()?;
+    let scope = Consent {
+        source: options.source,
+        host: config.host,
+    };
+    let required = !db.get::<bool>(&scope.key())?.unwrap_or(false);
+    Ok(ConsentStatus { scope, required })
+}
+#[tauri::command]
+pub fn edit_audio(app: AppHandle, editing: bool) -> Result<AudioSettings> {
+    let live = app.state::<Live>();
+    let session = live.0.lock().map_err(|_| AppError::State)?;
+    if session.control.is_some() {
+        return Err(fail("请先停止当前音频会话"));
+    }
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|_| AppError::State)?;
+    set_audio_editing(&db, editing)
+}
+#[tauri::command]
+pub fn save_audio(app: AppHandle, options: Options) -> Result<()> {
+    let live = app.state::<Live>();
+    let session = live.0.lock().map_err(|_| AppError::State)?;
+    if session.control.is_some() {
+        return Err(fail("请先停止当前音频会话"));
+    }
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|_| AppError::State)?;
+    save_audio_settings(&db, options)
 }
 #[tauri::command]
 pub fn display_action(app: AppHandle, action: String) -> Result<()> {
@@ -172,25 +259,137 @@ pub fn display_action(app: AppHandle, action: String) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub fn live_action(app: AppHandle, action: String, consent: bool) -> Result<()> {
-    act(&app, &action, consent)
+pub fn live_action(app: AppHandle, action: String, consent: Option<Consent>) -> Result<()> {
+    act(&app, &action, consent.as_ref())
 }
-pub fn act(app: &AppHandle, action: &str, consent: bool) -> Result<()> {
+impl Session {
+    fn resolve<'a>(&self, action: &'a str) -> &'a str {
+        match action {
+            "toggle" if self.control.is_some() || self.display.phase == "paused" => "stop",
+            "toggle" => "start",
+            "pause_resume" if self.display.phase == "paused" => "start",
+            "pause_resume" | "pause"
+                if self.control.is_none()
+                    || self.monitoring
+                    || self.display.phase == "stopping" =>
+            {
+                ""
+            }
+            "pause_resume" => "pause",
+            other => other,
+        }
+    }
+
+    fn suspend(&mut self) {
+        if let Some(control) = &self.control {
+            if !control.borrow().is_empty() {
+                return;
+            }
+            let (action, status) = if self.monitoring {
+                ("stop", "Windows 休眠或唤醒，已结束本地电平测试")
+            } else {
+                ("pause", "Windows 已休眠或唤醒，请手动继续翻译")
+            };
+            control.send_replace(action.into());
+            self.display.phase = "stopping".into();
+            self.display.status = status.into();
+        }
+    }
+
+    fn prepare_start(
+        &self,
+        db: &Database,
+        action: &str,
+        consent: Option<&Consent>,
+        check_key: impl FnOnce() -> Result<()>,
+    ) -> Result<StartRequest> {
+        if !["start", "monitor"].contains(&action) || self.control.is_some() {
+            return Err(fail("已有会话正在运行或收尾"));
+        }
+        let options = AudioSettings::confirmed(db)?;
+        let cloud = if action == "monitor" {
+            None
+        } else {
+            let config: Config = db.get("qwen_config")?.unwrap_or_default();
+            config.validate()?;
+            check_key()?;
+            let scope = Consent {
+                source: options.source,
+                host: config.host.clone(),
+            };
+            if consent.is_some_and(|confirmed| confirmed != &scope) {
+                return Err(fail("音源或工作空间已更改，请重新确认后开始"));
+            }
+            let key = scope.key();
+            if !db.get::<bool>(&key)?.unwrap_or(false) {
+                if consent.is_none() {
+                    return Err(fail(
+                        "请在实时字幕页确认当前音源和工作空间的音频发送说明后开始",
+                    ));
+                }
+                db.set(&key, &true)?;
+            }
+            Some(CloudSession {
+                phrases: db.phrases(&config.target_language)?,
+                recording_epoch: db.recording_epoch()?,
+                config,
+            })
+        };
+        Ok(StartRequest { options, cloud })
+    }
+
+    fn begin(&mut self, request: &StartRequest) -> (watch::Receiver<String>, watch::Receiver<u64>) {
+        self.monitoring = request.cloud.is_none();
+        let paused = self.display.phase == "paused";
+        if !paused && !self.monitoring {
+            self.text = Transcript::default();
+            self.display = View::default();
+        }
+        let microphone = request.options.source == audio::Source::Microphone;
+        let muted = paused && self.display.muted && microphone;
+        let (tx, rx) = watch::channel(String::new());
+        let (mute_tx, mute_rx) = watch::channel(u64::from(muted));
+        self.control = Some(tx);
+        self.mute = Some(mute_tx);
+        self.display.microphone = microphone;
+        self.display.muted = muted;
+        self.display.phase = if self.monitoring {
+            "monitor"
+        } else {
+            "connecting"
+        }
+        .into();
+        self.display.error.clear();
+        self.display.status.clear();
+        self.display.usage = None;
+        (rx, mute_rx)
+    }
+
+    fn finish(&mut self, action: &str, result: Result<()>) {
+        let paused = !self.monitoring && action == "pause";
+        self.display.phase = if paused { "paused" } else { "idle" }.into();
+        self.display.level = 0.;
+        self.display.connected = false;
+        self.display.active_input = None;
+        if let Err(e) = result {
+            self.display.error = e.to_string();
+        }
+        self.control = None;
+        self.mute = None;
+        self.monitoring = false;
+        if !paused {
+            self.display.muted = false;
+        }
+    }
+}
+
+pub fn act(app: &AppHandle, action: &str, consent: Option<&Consent>) -> Result<()> {
     let live = app.state::<Live>();
     let mut s = live.0.lock().map_err(|_| AppError::State)?;
-    let action = match action {
-        "toggle" if s.control.is_some() || s.display.phase == "paused" => "stop",
-        "toggle" => "start",
-        "pause_resume" if s.display.phase == "paused" => "start",
-        "pause_resume" | "pause"
-            if s.control.is_none()
-                || matches!(s.display.phase.as_str(), "monitor" | "stopping") =>
-        {
-            return Ok(())
-        }
-        "pause_resume" => "pause",
-        other => other,
-    };
+    let action = s.resolve(action);
+    if action.is_empty() {
+        return Ok(());
+    }
     if matches!(action, "stop" | "pause" | "exit") {
         if action == "exit" {
             s.exit = true;
@@ -212,75 +411,21 @@ pub fn act(app: &AppHandle, action: &str, consent: bool) -> Result<()> {
         publish(app, |_| {});
         return Ok(());
     }
-    if !["start", "monitor"].contains(&action) || s.control.is_some() {
-        return Err(fail("已有会话正在运行或收尾"));
-    }
-    let local = action == "monitor";
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|_| AppError::State)?;
-    let options = db.get::<Options>("audio_options")?.unwrap_or_default();
-    options.validate()?;
-    let cloud = if local {
-        None
-    } else {
-        let config = db.get::<Config>("qwen_config")?.unwrap_or_default();
-        config.validate()?;
-        crate::security::read_key()?;
-        let consent_key = format!("consent_v4_{}_{}", options.source.label(), config.host);
-        if !db.get::<bool>(&consent_key)?.unwrap_or(false) {
-            if !consent {
-                return Err(fail("请在实时字幕页确认音频发送说明后开始"));
-            }
-            db.set(&consent_key, &true)?;
-        }
-        Some(CloudSession {
-            phrases: db.phrases(&config.target_language)?,
-            recording_epoch: db.recording_epoch()?,
-            config,
-        })
-    };
+    let request = s.prepare_start(&db, action, consent, || {
+        crate::security::read_key().map(|_| ())
+    })?;
     drop(db);
-    if s.display.phase != "paused" && !local {
-        s.text = Transcript::default();
-        s.display = View::default();
-    }
-    let (tx, rx) = watch::channel(String::new());
-    let (mute, muted) = watch::channel(u64::from(
-        s.display.phase == "paused"
-            && s.display.muted
-            && options.source == audio::Source::Microphone,
-    ));
-    s.control = Some(tx);
-    s.mute = Some(mute);
-    s.display.microphone = options.source == audio::Source::Microphone;
-    s.display.muted &= s.display.microphone;
-    s.display.phase = if local { "monitor" } else { "connecting" }.into();
-    s.display.error.clear();
-    s.display.status.clear();
-    s.display.usage = None;
+    let (stop, mute) = s.begin(&request);
     drop(s);
     publish(app, |_| {});
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = stream(&app, cloud, options, rx.clone(), muted).await;
+        let result = stream(&app, request, stop.clone(), mute).await;
         let mut quit = false;
         publish(&app, |s| {
-            s.display.phase = if rx.borrow().as_str() == "pause" {
-                "paused"
-            } else {
-                "idle"
-            }
-            .into();
-            s.display.level = 0.;
-            s.display.connected = false;
-            if let Err(e) = result {
-                s.display.error = e.to_string();
-            }
-            s.control = None;
-            s.mute = None;
-            if s.display.phase != "paused" {
-                s.display.muted = false;
-            }
+            s.finish(&stop.borrow(), result);
             quit = s.exit;
         });
         if quit {
@@ -291,105 +436,164 @@ pub fn act(app: &AppHandle, action: &str, consent: bool) -> Result<()> {
 }
 async fn stream(
     app: &AppHandle,
-    cloud: Option<CloudSession>,
-    options: Options,
-    mut stop: watch::Receiver<String>,
+    request: StartRequest,
+    stop: watch::Receiver<String>,
     mute: watch::Receiver<u64>,
 ) -> Result<()> {
-    let (tx, mut rx) = mpsc::channel(10);
-    let source = options.source;
-    let capture = tokio::spawn(audio::supervise(options, stop.clone(), mute.clone(), tx));
+    let source = request.options.source;
     let offset = app.state::<Live>().0.lock().unwrap().display.seconds;
     let started = Instant::now();
-    let result = if let Some(cloud) = cloud {
-        let mut records = BTreeMap::<u64, Option<Recording>>::new();
-        let base_generation = app.state::<Live>().0.lock().unwrap().display.connections;
-        let result = crate::session::run(
-            cloud.config.clone(),
-            cloud.phrases,
-            rx,
-            stop,
-            mute,
-            |event| {
-                use crate::session::Event;
-                match event {
-                    Event::Connected(generation) => {
-                        // At most the current and retiring connection can still supply events.
-                        while records.len() >= 2 {
-                            if let Some((_, Some(record))) = records.pop_first() {
-                                if let Ok(db) = app.state::<AppState>().db.lock() {
-                                    let _ = record.finish(&db);
-                                }
+    let seconds = || offset + started.elapsed().as_secs();
+    run_input(
+        request,
+        stop,
+        mute,
+        |options, stop, mute, output| {
+            let app = app.clone();
+            tokio::spawn(audio::supervise(
+                options,
+                stop,
+                mute,
+                output,
+                move |device| {
+                    publish(&app, |s| {
+                        s.display.active_input =
+                            device.map(|device| ActiveInput { source, device });
+                    });
+                },
+            ))
+        },
+        |cloud, rx, stop, mute| translate(app, source, cloud, rx, stop, mute, seconds),
+        |chunk| {
+            publish(app, |s| {
+                s.display.level = if s.display.muted { 0. } else { chunk.level };
+                s.display.seconds = seconds();
+            })
+        },
+    )
+    .await
+}
+
+type Stop = watch::Receiver<String>;
+type Mute = watch::Receiver<u64>;
+type AudioQueue = mpsc::Receiver<Result<audio::Chunk>>;
+
+async fn translate(
+    app: &AppHandle,
+    source: audio::Source,
+    cloud: CloudSession,
+    rx: AudioQueue,
+    stop: Stop,
+    mute: Mute,
+    seconds: impl Fn() -> u64,
+) -> Result<()> {
+    let mut records = BTreeMap::<u64, Option<Recording>>::new();
+    let base_generation = app.state::<Live>().0.lock().unwrap().display.connections;
+    let result = crate::session::run(
+        cloud.config.clone(),
+        cloud.phrases,
+        rx,
+        stop,
+        mute,
+        |event| {
+            use crate::session::Event;
+            match event {
+                Event::Connected(generation) => {
+                    // At most the current and retiring connection can still supply events.
+                    while records.len() >= 2 {
+                        if let Some((_, Some(record))) = records.pop_first() {
+                            if let Ok(db) = app.state::<AppState>().db.lock() {
+                                let _ = record.finish(&db);
                             }
                         }
-                        records.insert(
-                            generation,
-                            cloud
-                                .recording_epoch
-                                .map(|epoch| Recording::new(epoch, source, cloud.config.clone())),
-                        );
-                        publish(app, |s| {
-                            s.display.connected = true;
-                            s.display.connections = base_generation + generation;
-                            s.display.phase = "waiting".into();
-                            if generation > 1 {
-                                s.display.status = "已切换至新会话".into();
-                            }
-                        });
                     }
-                    Event::Server(generation, value) => {
-                        if let Some(record) = records.get_mut(&generation) {
-                            apply_event(app, &value, record, base_generation + generation);
+                    records.insert(
+                        generation,
+                        cloud
+                            .recording_epoch
+                            .map(|epoch| Recording::new(epoch, source, cloud.config.clone())),
+                    );
+                    publish(app, |s| {
+                        s.display.connected = true;
+                        s.display.connections = base_generation + generation;
+                        s.display.phase = "waiting".into();
+                        if generation > 1 {
+                            s.display.status = "已切换至新会话".into();
                         }
-                    }
-                    Event::Closed(generation) => {
-                        if let Some(Some(record)) = records.remove(&generation) {
-                            let result = app
-                                .state::<AppState>()
-                                .db
-                                .lock()
-                                .map_err(|_| AppError::State)
-                                .and_then(|db| record.finish(&db));
-                            if result.is_err() {
-                                publish(app, |s| s.display.error = "会话历史收尾失败".into());
-                            }
-                        }
-                    }
-                    Event::Status(phase, message) => publish(app, |s| {
-                        s.display.phase = phase.into();
-                        s.display.status = message.into();
-                        s.display.connected = false;
-                    }),
-                    Event::Usage(usage) => publish(app, |s| s.display.usage = Some(usage)),
-                    Event::Level(level, active) => publish(app, |s| {
-                        s.display.level = level;
-                        s.display.seconds = offset + started.elapsed().as_secs();
-                        if s.display.connected {
-                            s.display.phase = if active { "streaming" } else { "waiting" }.into();
-                        }
-                    }),
+                    });
                 }
-            },
-        )
-        .await;
-        for (_, record) in records {
-            if let Some(record) = record {
-                if let Ok(db) = app.state::<AppState>().db.lock() {
-                    let _ = record.finish(&db);
+                Event::Server(generation, value) => {
+                    if let Some(record) = records.get_mut(&generation) {
+                        apply_event(app, &value, record, base_generation + generation);
+                    }
                 }
+                Event::Closed(generation) => {
+                    if let Some(Some(record)) = records.remove(&generation) {
+                        let result = app
+                            .state::<AppState>()
+                            .db
+                            .lock()
+                            .map_err(|_| AppError::State)
+                            .and_then(|db| record.finish(&db));
+                        if result.is_err() {
+                            publish(app, |s| s.display.error = "会话历史收尾失败".into());
+                        }
+                    }
+                }
+                Event::Status(phase, message) => publish(app, |s| {
+                    s.display.phase = phase.into();
+                    s.display.status = message.into();
+                    s.display.connected = false;
+                }),
+                Event::Usage(usage) => publish(app, |s| s.display.usage = Some(usage)),
+                Event::Level(level, active) => publish(app, |s| {
+                    s.display.level = level;
+                    s.display.seconds = seconds();
+                    if s.display.connected {
+                        s.display.phase = if active { "streaming" } else { "waiting" }.into();
+                    }
+                }),
+            }
+        },
+    )
+    .await;
+    for (_, record) in records {
+        if let Some(record) = record {
+            if let Ok(db) = app.state::<AppState>().db.lock() {
+                let _ = record.finish(&db);
             }
         }
-        result
+    }
+    result
+}
+
+async fn run_input<C: std::future::Future<Output = Result<()>>>(
+    request: StartRequest,
+    mut stop: Stop,
+    mute: Mute,
+    capture: impl FnOnce(
+        Options,
+        Stop,
+        Mute,
+        mpsc::Sender<Result<audio::Chunk>>,
+    ) -> tokio::task::JoinHandle<()>,
+    translate: impl FnOnce(CloudSession, AudioQueue, Stop, Mute) -> C,
+    mut monitor: impl FnMut(audio::Chunk),
+) -> Result<()> {
+    if !stop.borrow().is_empty() {
+        return Ok(());
+    }
+    let (tx, mut rx) = mpsc::channel(10);
+    let capture = capture(request.options, stop.clone(), mute.clone(), tx);
+    let result = if let Some(cloud) = request.cloud {
+        translate(cloud, rx, stop, mute).await
     } else {
         let result = loop {
             tokio::select! {
                 biased;
                 _ = stop.changed() => break Ok(()),
                 chunk = rx.recv() => match chunk {
-                    Some(Ok(chunk)) => publish(app, |s| {
-                        s.display.level = if s.display.muted { 0. } else { chunk.level };
-                        s.display.seconds = offset + started.elapsed().as_secs();
-                    }),
+                    Some(Ok(chunk)) => monitor(chunk),
                     Some(Err(error)) => break Err(error),
                     None => break Ok(()),
                 },
