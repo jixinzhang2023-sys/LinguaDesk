@@ -33,7 +33,7 @@ fn device_error(e: WasapiError) -> AppError {
         _ => AppError::DeviceUnavailable,
     }
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Endpoint {
     id: String,
     name: String,
@@ -183,6 +183,7 @@ pub fn capture(
     stop: watch::Receiver<String>,
     mute: watch::Receiver<u64>,
     tx: mpsc::Sender<Chunk>,
+    on_open: impl FnOnce(Endpoint),
 ) -> Result<()> {
     let _apt = Apartment::enter()?;
     let device_error = |e| opts.source.error(e);
@@ -252,7 +253,15 @@ pub fn capture(
         })
         .map_err(|_| fail("音频队列已满或关闭，会话已停止"))
     };
+    let device_name = d.get_friendlyname().unwrap_or_else(|_| device_id.clone());
+    if !stop.borrow().is_empty() || tx.is_closed() {
+        return Ok(());
+    }
     client.start_stream().map_err(device_error)?;
+    on_open(Endpoint {
+        id: device_id.clone(),
+        name: device_name,
+    });
     while stop.borrow().is_empty() && !tx.is_closed() {
         let _ = wake.wait_for_event(40);
         if awake.elapsed().unwrap_or(Duration::MAX) > Duration::from_secs(8) {
@@ -342,6 +351,7 @@ pub async fn supervise(
     stop: watch::Receiver<String>,
     mute: watch::Receiver<u64>,
     output: mpsc::Sender<Result<Chunk>>,
+    on_device: impl Fn(Option<Endpoint>) + Clone + Send + 'static,
 ) {
     let mut failures = 0;
     let started = Instant::now();
@@ -352,7 +362,10 @@ pub async fn supervise(
         }
         let (tx, mut rx) = mpsc::channel(10);
         let (options, control, muted) = (opts.clone(), stop.clone(), mute.clone());
-        let worker = tokio::task::spawn_blocking(move || capture(options, control, muted, tx));
+        let on_open = on_device.clone();
+        let worker = tokio::task::spawn_blocking(move || {
+            capture(options, control, muted, tx, |device| on_open(Some(device)))
+        });
         while let Some(mut chunk) = rx.recv().await {
             sequence += 1;
             chunk.sequence = sequence;
@@ -363,6 +376,7 @@ pub async fn supervise(
         }
         drop(rx);
         let result = worker.await.unwrap_or(Err(AppError::State));
+        on_device(None);
         match result {
             Err(AppError::DeviceChanged) => continue,
             Err(AppError::DeviceUnavailable) if failures < 3 => {
@@ -401,7 +415,7 @@ mod tests {
             source: Source::Microphone,
             ..Options::default()
         };
-        let worker = tokio::task::spawn_blocking(move || capture(options, stop, muted, tx));
+        let worker = tokio::task::spawn_blocking(move || capture(options, stop, muted, tx, |_| {}));
         let chunk = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await;
         control.send_replace("stop".into());
         tokio::time::timeout(Duration::from_secs(2), worker)
@@ -422,8 +436,9 @@ mod tests {
         let (control, stop) = watch::channel(String::new());
         let (tx, mut rx) = mpsc::channel(10);
         let (_mute, muted) = watch::channel(0);
-        let capture =
-            tokio::task::spawn_blocking(move || capture(Options::default(), stop, muted, tx));
+        let capture = tokio::task::spawn_blocking(move || {
+            capture(Options::default(), stop, muted, tx, |_| {})
+        });
         let detected = tokio::time::timeout(Duration::from_secs(8), async {
             rx.recv().await?;
             let playback = tokio::task::spawn_blocking(|| {
@@ -493,8 +508,9 @@ mod tests {
         let (control, stop) = watch::channel(String::new());
         let (tx, mut rx) = mpsc::channel(10);
         let (_mute, muted) = watch::channel(0);
-        let worker =
-            tokio::task::spawn_blocking(move || capture(Options::default(), stop, muted, tx));
+        let worker = tokio::task::spawn_blocking(move || {
+            capture(Options::default(), stop, muted, tx, |_| {})
+        });
         let chunk = tokio::time::timeout(Duration::from_secs(4), rx.recv()).await;
         control.send_replace("stop".into());
         tokio::time::timeout(Duration::from_secs(2), worker)

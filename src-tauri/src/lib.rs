@@ -53,6 +53,7 @@ pub fn run() {
             commands::get_state,
             live::playback_devices,
             live::audio_options,
+            live::edit_audio,
             live::consent_status,
             live::save_audio,
             live::display_action,
@@ -175,14 +176,14 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
                     action @ ("start" | "pause" | "stop") => {
-                        if let Err(e) = live::act(app, action, false) {
+                        if let Err(e) = live::act(app, action, None) {
                             notify(app, &e.to_string());
                             show_main(app);
                         }
                     }
                     "exit" => {
                         let _ = app.global_shortcut().unregister_all();
-                        let _ = live::act(app, "exit", false);
+                        let _ = live::act(app, "exit", None);
                     }
                     "overlay" | "lock" => {
                         let state = app.state::<AppState>();

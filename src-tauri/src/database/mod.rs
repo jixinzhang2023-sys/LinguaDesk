@@ -7,6 +7,16 @@ pub use phase3::{GlossaryTerm, SavedSegment, SavedSession};
 pub struct Database(Connection, u64);
 impl Database {
     #[cfg(test)]
+    pub(crate) fn fail_audio_settings_write(&self) {
+        self.0
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_audio_settings_write BEFORE UPDATE ON app_settings
+                 WHEN NEW.key = 'audio_options' BEGIN SELECT RAISE(ABORT, 'test write failure'); END;",
+            )
+            .unwrap();
+    }
+
+    #[cfg(test)]
     pub(crate) fn phase3_test_db() -> Self {
         let connection = Connection::open_in_memory().unwrap();
         connection

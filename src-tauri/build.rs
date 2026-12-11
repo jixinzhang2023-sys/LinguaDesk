@@ -4,6 +4,7 @@ fn main() {
             "get_state",
             "playback_devices",
             "audio_options",
+            "edit_audio",
             "consent_status",
             "save_audio",
             "live_action",
