@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 pub const ROTATE_AFTER: Duration = Duration::from_secs(20 * 60);
 const ROTATE_TOKENS: u64 = 40_000;
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub input_tokens: u64,
@@ -39,7 +39,7 @@ impl Usage {
             total_tokens: usage["total_tokens"].as_u64()?,
         })
     }
-    fn add(&mut self, other: &Self) {
+    pub fn add(&mut self, other: &Self) {
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.total_tokens = self.total_tokens.saturating_add(other.total_tokens);
@@ -52,6 +52,7 @@ pub enum Event {
     Closed(u64),
     Server(u64, Value),
     Usage(Usage),
+    TimeLimit,
     Level(f32, bool),
 }
 
@@ -63,14 +64,13 @@ struct Connection {
     speaking: bool,
 }
 impl Connection {
-    fn observe(&mut self, value: Value, completed: &Usage, emit: &mut impl FnMut(Event)) {
+    fn observe(&mut self, value: Value, emit: &mut impl FnMut(Event)) {
         match value["type"].as_str() {
             Some("input_audio_buffer.speech_started") => self.speaking = true,
             Some("input_audio_buffer.speech_stopped") => self.speaking = false,
             _ => {}
         }
         if let Some(usage) = Usage::read(&value) {
-            let _ = completed;
             self.usage = Some(usage);
         }
         emit(Event::Server(self.generation, value));
@@ -107,6 +107,7 @@ pub async fn run(
     audio: mpsc::Receiver<Result<Chunk>>,
     stop: watch::Receiver<String>,
     mute: watch::Receiver<u64>,
+    deadline: Option<Instant>,
     emit: impl FnMut(Event),
 ) -> Result<()> {
     run_with(
@@ -116,6 +117,7 @@ pub async fn run(
         emit,
         || connect(&config, &phrases),
         ROTATE_AFTER,
+        deadline,
     )
     .await
 }
@@ -127,7 +129,15 @@ async fn run_with(
     mut emit: impl FnMut(Event),
     open: impl Fn() -> JoinHandle<Result<Socket>>,
     rotate_after: Duration,
+    deadline: Option<Instant>,
 ) -> Result<()> {
+    if !stop.borrow().is_empty() {
+        return Ok(());
+    }
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        emit(Event::TimeLimit);
+        return Ok(());
+    }
     let mut active: Option<Connection> = None;
     let mut retiring: Option<Connection> = None;
     let mut prepared: Option<Socket> = None;
@@ -137,6 +147,13 @@ async fn run_with(
     let mut retries = 0;
     let mut generation = 0;
     let mut completed = Usage::default();
+    let mut reported = Usage::default();
+    let wait_for_deadline = || async {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
     let mut timer = tokio::time::interval(Duration::from_secs(1));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_wake = SystemTime::now();
@@ -155,6 +172,10 @@ async fn run_with(
             tokio::select! {
                 biased;
                 _ = stop.changed() => break,
+                _ = wait_for_deadline() => {
+                    emit(Event::TimeLimit);
+                    break;
+                },
                 _ = mute.changed() => {
                     // A cancelled send may have buffered bytes. Close that connection before continuing.
                     failure = Some(qwen::network("麦克风静音状态已变更，重新建立音频会话"));
@@ -203,7 +224,7 @@ async fn run_with(
                 value = async { qwen::event(&mut retiring.as_mut().unwrap().socket).await }, if retiring.is_some() => {
                     match value {
                         Ok(value) if value["type"] != "session.finished" => {
-                            retiring.as_mut().unwrap().observe(value, &completed, &mut emit);
+                            retiring.as_mut().unwrap().observe(value, &mut emit);
                         }
                         _ => {
                             if let Some(old) = retiring.take() {
@@ -216,7 +237,7 @@ async fn run_with(
                 value = async { qwen::event(&mut active.as_mut().unwrap().socket).await }, if active.is_some() => {
                     match value {
                         Ok(value) if value["type"] == "session.finished" => failure = Some(qwen::network("会话已由服务器关闭")),
-                        Ok(value) => active.as_mut().unwrap().observe(value, &completed, &mut emit),
+                        Ok(value) => active.as_mut().unwrap().observe(value, &mut emit),
                         Err(error) => failure = Some(error),
                     }
                 },
@@ -236,11 +257,23 @@ async fn run_with(
                     let audible = epoch & 1 == 0 && chunk.mute_epoch == epoch && !chunk.pcm.is_empty();
                     emit(Event::Level(if epoch & 1 == 0 { chunk.level } else { 0. }, audible && active.is_some()));
                     if let Some(connection) = active.as_mut().filter(|_| audible) {
+                        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                            emit(Event::TimeLimit);
+                            break;
+                        }
                         let send = tokio::time::timeout(Duration::from_secs(2), qwen::send(&mut connection.socket,
                             serde_json::json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(&chunk.pcm)})));
                         tokio::select! {
                             biased;
                             _ = stop.changed() => break,
+                            _ = wait_for_deadline() => {
+                                emit(Event::TimeLimit);
+                                // Do not flush a frame that may have been buffered by the cancelled send.
+                                if let Some(usage) = active.take().and_then(|connection| connection.usage) {
+                                    completed.add(&usage);
+                                }
+                                break;
+                            },
                             _ = mute.changed() => failure = Some(qwen::network("麦克风静音状态已变更，重新建立音频会话")),
                             result = send => {
                                 if let Err(error) = result.unwrap_or_else(|_| Err(qwen::network("音频发送超时"))) {
@@ -251,6 +284,14 @@ async fn run_with(
                     }
                 },
             }
+            let mut total = completed.clone();
+            if let Some(usage) = active.as_ref().and_then(|c| c.usage.as_ref()) { total.add(usage); }
+            if let Some(usage) = retiring.as_ref().and_then(|c| c.usage.as_ref()) { total.add(usage); }
+            if total != reported {
+                reported = total.clone();
+                emit(Event::Usage(total));
+            }
+            if !stop.borrow().is_empty() { break; }
             if active.as_ref().is_some_and(|c| c.opened.elapsed() > Duration::from_secs(30)) {
                 retries = 0;
             }
@@ -281,10 +322,6 @@ async fn run_with(
                 });
                 emit(Event::Connected(generation));
             }
-            let mut total = completed.clone();
-            if let Some(usage) = active.as_ref().and_then(|c| c.usage.as_ref()) { total.add(usage); }
-            if let Some(usage) = retiring.as_ref().and_then(|c| c.usage.as_ref()) { total.add(usage); }
-            if total.total_tokens > 0 { emit(Event::Usage(total)); }
         }
         Ok(())
     }.await;
@@ -292,25 +329,41 @@ async fn run_with(
     if let Some(task) = pending {
         task.abort();
     }
-    if let Some(old) = retiring {
+    drop(prepared);
+    if result.is_err() {
+        return result;
+    }
+    // The retiring stream already received session.finish and keeps its original deadline.
+    if let Some(mut connection) = active {
+        let generation = connection.generation;
+        let _ = qwen::finish(&mut connection.socket, |value| {
+            if let Some(usage) = Usage::read(value) {
+                connection.usage = Some(usage);
+            }
+            emit(Event::Server(generation, value.clone()));
+        })
+        .await;
+        if let Some(usage) = connection.usage {
+            completed.add(&usage);
+        }
+    }
+    if let Some(mut old) = retiring {
+        while Instant::now() < retiring_deadline {
+            match tokio::time::timeout_at(retiring_deadline.into(), qwen::event(&mut old.socket))
+                .await
+            {
+                Ok(Ok(value)) if value["type"] != "session.finished" => {
+                    old.observe(value, &mut emit);
+                }
+                _ => break,
+            }
+        }
         if let Some(usage) = old.usage {
             completed.add(&usage);
         }
     }
-    // Close only the live stream on explicit stop, bounded by the same three-second finish timeout.
-    if let Some(mut connection) = active {
-        if result.is_ok() {
-            let generation = connection.generation;
-            let _ = qwen::finish(&mut connection.socket, |value| {
-                if let Some(usage) = Usage::read(value) {
-                    let mut total = completed.clone();
-                    total.add(&usage);
-                    emit(Event::Usage(total));
-                }
-                emit(Event::Server(generation, value.clone()));
-            })
-            .await;
-        }
+    if completed.total_tokens > reported.total_tokens {
+        emit(Event::Usage(completed));
     }
     result
 }

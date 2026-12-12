@@ -46,15 +46,15 @@ export function App() {
         <span className="overlay-caption">
           LINGUADESK · {state?.overlay.locked ? "已锁定" : "拖动此处移动窗口"}
         </span>
-        {state?.live.segments.length ? (
-          <Transcript
-            rows={state.live.segments.slice(-1)}
-            mode={state.overlay.mode}
-          />
-        ) : (
-          <p>尚无字幕</p>
-        )}
+        <Transcript
+          rows={state?.live.segments ?? []}
+          mode={state?.overlay.mode ?? "bilingual"}
+          latestOnly
+        />
         <small>{phaseLabel[state?.live.phase ?? ""]}</small>
+        {state?.live.budgetNotice && (
+          <small role="status">{state.live.budgetNotice}</small>
+        )}
         {state && !state.overlay.locked && (
           <span
             className="resize-handle"
@@ -118,6 +118,11 @@ export function App() {
         {error && (
           <div className="notice error" role="alert">
             {error}
+          </div>
+        )}
+        {state?.live.budgetNotice && (
+          <div className="notice" role="status">
+            {state.live.budgetNotice}
           </div>
         )}
         {state?.notice && (

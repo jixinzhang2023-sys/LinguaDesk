@@ -56,6 +56,8 @@ pub fn run() {
             live::edit_audio,
             live::consent_status,
             live::save_audio,
+            live::session_limits,
+            live::save_session_limits,
             live::display_action,
             live::live_action,
             live::mute_microphone,

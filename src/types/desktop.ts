@@ -16,6 +16,7 @@ export interface Shortcuts {
 }
 export interface Segment {
   id: string;
+  speaker: number | null;
   source: string;
   translation: string;
   sourceFinal: boolean;
@@ -25,6 +26,7 @@ export type AudioSource = "system" | "microphone";
 
 export interface LiveView {
   usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null;
+  budgetNotice: string;
   connections: number;
   status: string;
   phase: string;

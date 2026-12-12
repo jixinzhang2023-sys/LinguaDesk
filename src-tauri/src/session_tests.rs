@@ -1,6 +1,34 @@
 use super::*;
 use serde_json::json;
 
+#[tokio::test]
+async fn time_limit_cancels_a_connection_without_waiting_for_audio() {
+    let (_control, stop) = watch::channel(String::new());
+    let (_mute, mute) = watch::channel(0);
+    let (_tx, rx) = mpsc::channel(10);
+    let mut reached = 0;
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        run_with(
+            rx,
+            stop,
+            mute,
+            |event| {
+                if matches!(event, Event::TimeLimit) {
+                    reached += 1;
+                }
+            },
+            || tokio::spawn(std::future::pending::<Result<Socket>>()),
+            ROTATE_AFTER,
+            Some(Instant::now() + Duration::from_millis(35)),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(reached, 1);
+}
+
 #[test]
 fn usage_is_cumulative_and_retry_is_bounded() {
     let events: Vec<Value> = serde_json::from_str(include_str!(
@@ -55,6 +83,7 @@ async fn reconnect_exhaustion_and_stop_cancel_pending_work() {
             tokio::spawn(async { Err(qwen::network("connection interrupted")) })
         },
         ROTATE_AFTER,
+        None,
     )
     .await;
     assert!(matches!(result, Err(AppError::Network(_))));
@@ -91,6 +120,7 @@ async fn reconnect_exhaustion_and_stop_cancel_pending_work() {
                 })
             },
             ROTATE_AFTER,
+            None,
         ),
     )
     .await
@@ -149,7 +179,7 @@ async fn rotation_drains_old_connection_and_usage_is_not_double_counted() {
             tasks.lock().await.push(task);
             Ok(socket)
         })
-    }, Duration::from_millis(50)).await.unwrap();
+    }, Duration::from_millis(50), None).await.unwrap();
     assert_eq!(generations, 2);
     assert_eq!(maximum_usage, 182);
     for task in servers.lock().await.drain(..) {
@@ -214,7 +244,7 @@ async fn cloud_soak_60_minutes() -> Result<()> {
     let mut empty_finals = 0;
     let mut per_connection = BTreeMap::<u64, usize>::new();
     let mut last_final = Instant::now();
-    let result = run(config, BTreeMap::new(), rx, stop, mute, |event| {
+    let result = run(config, BTreeMap::new(), rx, stop, mute, None, |event| {
         if let Event::Server(_, value) = &event {
             transcript.apply(value);
         }
