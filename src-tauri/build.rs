@@ -7,6 +7,8 @@ fn main() {
             "edit_audio",
             "consent_status",
             "save_audio",
+            "session_limits",
+            "save_session_limits",
             "live_action",
             "mute_microphone",
             "glossary",

@@ -7,10 +7,15 @@ use crate::{
     database::Database,
     history::Recording,
     qwen::{fail, Config},
+    session::Usage,
     subtitles::{Segment, Transcript},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, watch};
 
@@ -31,7 +36,8 @@ pub struct View {
     pub microphone: bool,
     pub active_input: Option<ActiveInput>,
     pub muted: bool,
-    pub usage: Option<crate::session::Usage>,
+    pub usage: Option<Usage>,
+    pub budget_notice: String,
     pub connections: u64,
     pub status: String,
 }
@@ -49,6 +55,10 @@ struct Session {
     text: Transcript,
     exit: bool,
     monitoring: bool,
+    limits: Limits,
+    elapsed: Duration,
+    started: Option<Instant>,
+    limit_reached: bool,
 }
 #[derive(Default)]
 pub struct Live(Mutex<Session>);
@@ -59,18 +69,27 @@ fn publish(app: &AppHandle, change: impl FnOnce(&mut Session)) {
     let live = app.state::<Live>();
     let mut s = live.0.lock().unwrap();
     let was_connected = s.display.connected;
+    let old_notice = s.display.budget_notice.clone();
     change(&mut s);
     let connected = s.display.connected;
+    let notice = s.display.budget_notice.clone();
     let state = app.state::<AppState>();
     state.snapshot.lock().unwrap().live = s.display.clone();
     drop(s);
-    if connected != was_connected {
+    if connected != was_connected || notice != old_notice {
         if let Some(tray) = app.tray_by_id("main-tray") {
-            let _ = tray.set_tooltip(Some(if connected {
+            let _ = tray.set_tooltip(Some(if !notice.is_empty() {
+                notice.as_str()
+            } else if connected {
                 "LinguaDesk · 实时翻译已连接"
             } else {
                 "LinguaDesk · 未连接"
             }));
+        }
+    }
+    if !notice.is_empty() && notice != old_notice {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.request_user_attention(Some(tauri::UserAttentionType::Informational));
         }
     }
     crate::broadcast(app);
@@ -115,6 +134,54 @@ struct CloudSession {
     config: Config,
     phrases: BTreeMap<String, String>,
     recording_epoch: Option<u64>,
+    limits: Limits,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    max_minutes: u32,
+    max_tokens: u64,
+}
+
+impl Limits {
+    fn read(db: &Database) -> Result<Self> {
+        let limits: Self = db.get("session_limits")?.unwrap_or_default();
+        limits.validate()?;
+        Ok(limits)
+    }
+
+    fn validate(self) -> Result<()> {
+        if self.max_minutes > 1440 || self.max_tokens > 1_000_000_000 {
+            return Err(fail(
+                "时长上限须为 0 至 1440 分钟，Token 上限须为 0 至 10 亿",
+            ));
+        }
+        Ok(())
+    }
+
+    fn duration(self) -> Option<Duration> {
+        (self.max_minutes > 0).then(|| Duration::from_secs(u64::from(self.max_minutes) * 60))
+    }
+}
+
+#[tauri::command]
+pub fn session_limits(state: tauri::State<AppState>) -> Result<Limits> {
+    let db = state.db.lock().map_err(|_| AppError::State)?;
+    Limits::read(&db)
+}
+
+#[tauri::command]
+pub fn save_session_limits(app: AppHandle, limits: Limits) -> Result<()> {
+    limits.validate()?;
+    let live = app.state::<Live>();
+    let session = live.0.lock().map_err(|_| AppError::State)?;
+    if session.control.is_some() || session.display.phase == "paused" {
+        return Err(fail("请先结束本场会话，再修改用量上限"));
+    }
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|_| AppError::State)?;
+    db.set("session_limits", &limits)
 }
 
 struct StartRequest {
@@ -263,6 +330,51 @@ pub fn live_action(app: AppHandle, action: String, consent: Option<Consent>) -> 
     act(&app, &action, consent.as_ref())
 }
 impl Session {
+    fn stop_clock(&mut self) {
+        if let Some(started) = self.started.take() {
+            self.elapsed += started.elapsed();
+            if let Some(limit) = self.limits.duration() {
+                self.elapsed = self.elapsed.min(limit);
+            }
+            self.display.seconds = self.elapsed.as_secs();
+        }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        Some(self.started? + self.limits.duration()?.saturating_sub(self.elapsed))
+    }
+
+    fn reach_limit(&mut self, message: &str) {
+        if self.limit_reached {
+            return;
+        }
+        self.limit_reached = true;
+        self.stop_clock();
+        if let Some(control) = &self.control {
+            if control.borrow().is_empty() {
+                control.send_replace("stop".into());
+            }
+        }
+        self.display.phase = "stopping".into();
+        self.display.budget_notice = message.into();
+    }
+
+    fn observe_usage(&mut self, prior: &Usage, current: &Usage) {
+        let mut usage = prior.clone();
+        usage.add(current);
+        let total = usage.total_tokens;
+        self.display.usage = Some(usage);
+        let limit = self.limits.max_tokens;
+        if limit == 0 {
+            return;
+        }
+        if total >= limit {
+            self.reach_limit("已达到 Token 上限，本场翻译结束");
+        } else if total >= (limit * 4).div_ceil(5) && self.display.budget_notice.is_empty() {
+            self.display.budget_notice = "本场翻译已用去至少 80% 的 Token 额度".into();
+        }
+    }
+
     fn resolve<'a>(&self, action: &'a str) -> &'a str {
         match action {
             "toggle" if self.control.is_some() || self.display.phase == "paused" => "stop",
@@ -291,6 +403,7 @@ impl Session {
                 ("pause", "Windows 已休眠或唤醒，请手动继续翻译")
             };
             control.send_replace(action.into());
+            self.stop_clock();
             self.display.phase = "stopping".into();
             self.display.status = status.into();
         }
@@ -305,6 +418,9 @@ impl Session {
     ) -> Result<StartRequest> {
         if !["start", "monitor"].contains(&action) || self.control.is_some() {
             return Err(fail("已有会话正在运行或收尾"));
+        }
+        if action == "monitor" && self.display.phase == "paused" {
+            return Err(fail("请先结束暂停的翻译，再测试电平"));
         }
         let options = AudioSettings::confirmed(db)?;
         let cloud = if action == "monitor" {
@@ -333,6 +449,11 @@ impl Session {
                 phrases: db.phrases(&config.target_language)?,
                 recording_epoch: db.recording_epoch()?,
                 config,
+                limits: if self.display.phase == "paused" {
+                    self.limits
+                } else {
+                    Limits::read(db)?
+                },
             })
         };
         Ok(StartRequest { options, cloud })
@@ -344,6 +465,14 @@ impl Session {
         if !paused && !self.monitoring {
             self.text = Transcript::default();
             self.display = View::default();
+            self.elapsed = Duration::ZERO;
+            self.limit_reached = false;
+        }
+        if let Some(cloud) = &request.cloud {
+            self.limits = cloud.limits;
+            self.started = Some(Instant::now());
+        } else {
+            self.display.seconds = 0;
         }
         let microphone = request.options.source == audio::Source::Microphone;
         let muted = paused && self.display.muted && microphone;
@@ -361,12 +490,21 @@ impl Session {
         .into();
         self.display.error.clear();
         self.display.status.clear();
-        self.display.usage = None;
         (rx, mute_rx)
     }
 
     fn finish(&mut self, action: &str, result: Result<()>) {
-        let paused = !self.monitoring && action == "pause";
+        self.stop_clock();
+        if self.monitoring {
+            self.display.seconds = self.elapsed.as_secs();
+        } else if self
+            .limits
+            .duration()
+            .is_some_and(|limit| self.elapsed >= limit)
+        {
+            self.reach_limit("已达到会话时长上限，本场翻译结束");
+        }
+        let paused = !self.monitoring && !self.limit_reached && action == "pause";
         self.display.phase = if paused { "paused" } else { "idle" }.into();
         self.display.level = 0.;
         self.display.connected = false;
@@ -396,6 +534,7 @@ pub fn act(app: &AppHandle, action: &str, consent: Option<&Consent>) -> Result<(
         }
         if let Some(tx) = &s.control {
             tx.send_replace(action.to_owned());
+            s.stop_clock();
             s.display.phase = "stopping".into();
             drop(s);
             publish(app, |_| {});
@@ -441,9 +580,7 @@ async fn stream(
     mute: watch::Receiver<u64>,
 ) -> Result<()> {
     let source = request.options.source;
-    let offset = app.state::<Live>().0.lock().unwrap().display.seconds;
     let started = Instant::now();
-    let seconds = || offset + started.elapsed().as_secs();
     run_input(
         request,
         stop,
@@ -463,11 +600,11 @@ async fn stream(
                 },
             ))
         },
-        |cloud, rx, stop, mute| translate(app, source, cloud, rx, stop, mute, seconds),
+        |cloud, rx, stop, mute| translate(app, source, cloud, rx, stop, mute),
         |chunk| {
             publish(app, |s| {
                 s.display.level = if s.display.muted { 0. } else { chunk.level };
-                s.display.seconds = seconds();
+                s.display.seconds = started.elapsed().as_secs();
             })
         },
     )
@@ -485,16 +622,24 @@ async fn translate(
     rx: AudioQueue,
     stop: Stop,
     mute: Mute,
-    seconds: impl Fn() -> u64,
 ) -> Result<()> {
     let mut records = BTreeMap::<u64, Option<Recording>>::new();
-    let base_generation = app.state::<Live>().0.lock().unwrap().display.connections;
+    let (base_generation, prior_usage, deadline) = {
+        let live = app.state::<Live>();
+        let s = live.0.lock().map_err(|_| AppError::State)?;
+        (
+            s.display.connections,
+            s.display.usage.clone().unwrap_or_default(),
+            s.deadline(),
+        )
+    };
     let result = crate::session::run(
         cloud.config.clone(),
         cloud.phrases,
         rx,
         stop,
         mute,
+        deadline,
         |event| {
             use crate::session::Event;
             match event {
@@ -514,11 +659,13 @@ async fn translate(
                             .map(|epoch| Recording::new(epoch, source, cloud.config.clone())),
                     );
                     publish(app, |s| {
-                        s.display.connected = true;
                         s.display.connections = base_generation + generation;
-                        s.display.phase = "waiting".into();
-                        if generation > 1 {
-                            s.display.status = "已切换至新会话".into();
+                        if s.started.is_some() {
+                            s.display.connected = true;
+                            s.display.phase = "waiting".into();
+                            if generation > 1 {
+                                s.display.status = "已切换至新会话".into();
+                            }
                         }
                     });
                 }
@@ -541,16 +688,23 @@ async fn translate(
                     }
                 }
                 Event::Status(phase, message) => publish(app, |s| {
-                    s.display.phase = phase.into();
-                    s.display.status = message.into();
+                    if s.started.is_some() {
+                        s.display.phase = phase.into();
+                        s.display.status = message.into();
+                    }
                     s.display.connected = false;
                 }),
-                Event::Usage(usage) => publish(app, |s| s.display.usage = Some(usage)),
+                Event::Usage(usage) => publish(app, |s| s.observe_usage(&prior_usage, &usage)),
+                Event::TimeLimit => publish(app, |s| {
+                    s.reach_limit("已达到会话时长上限，本场翻译结束");
+                }),
                 Event::Level(level, active) => publish(app, |s| {
                     s.display.level = level;
-                    s.display.seconds = seconds();
-                    if s.display.connected {
-                        s.display.phase = if active { "streaming" } else { "waiting" }.into();
+                    if let Some(started) = s.started {
+                        s.display.seconds = (s.elapsed + started.elapsed()).as_secs();
+                        if s.display.connected {
+                            s.display.phase = if active { "streaming" } else { "waiting" }.into();
+                        }
                     }
                 }),
             }

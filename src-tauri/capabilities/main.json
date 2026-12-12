@@ -6,6 +6,8 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-mute-microphone",
+    "allow-session-limits",
+    "allow-save-session-limits",
     "allow-consent-status",
     "allow-glossary","allow-save-glossary",
     "allow-history-enabled","allow-set-history","allow-history-list","allow-history-detail","allow-delete-history","allow-export-history",

@@ -432,6 +432,16 @@ input[type="range"] {
   color: #aab8cd;
 }
 .subtitle-row p{overflow-wrap:anywhere;margin:4px 0}.subtitle-row .partial{opacity:.8}.subtitle-row+.subtitle-row{margin-top:10px}
+.speaker-label {
+  display: inline-block;
+  margin-inline-end: 0.7em;
+  padding: 0 0.45em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.75em;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .glossary-row {
   display: grid;
   grid-template-columns: 1fr 1fr minmax(7rem, .75fr) auto auto;

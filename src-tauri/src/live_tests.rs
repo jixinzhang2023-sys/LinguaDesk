@@ -1,6 +1,101 @@
 use super::*;
 use std::cell::Cell;
 
+#[test]
+fn limits_follow_every_entry_and_preserve_usage_through_pause() {
+    let db = previously_authorized_microphone();
+    let limits = Limits {
+        max_minutes: 1,
+        max_tokens: 100,
+    };
+    db.set("session_limits", &limits).unwrap();
+    for action in START_ACTIONS {
+        let mut session = Session::default();
+        let request = session
+            .prepare_start(&db, session.resolve(action), None, || Ok(()))
+            .unwrap();
+        let (stop, _) = session.begin(&request);
+        assert_eq!(
+            session.deadline(),
+            session.started.map(|start| start + Duration::from_secs(60))
+        );
+
+        let before_pause = Usage {
+            input_tokens: 70,
+            output_tokens: 10,
+            total_tokens: 80,
+        };
+        session.observe_usage(&Usage::default(), &before_pause);
+        let warning = session.display.budget_notice.clone();
+        assert!(warning.contains("80%"));
+        assert!(stop.borrow().is_empty());
+        session.started = Some(Instant::now() - Duration::from_secs(25));
+        session.finish("pause", Ok(()));
+        assert_eq!(session.display.seconds, 25);
+        assert!(session
+            .prepare_start(&db, "monitor", None, || Ok(()))
+            .is_err());
+
+        let request = session
+            .prepare_start(&db, "start", None, || Ok(()))
+            .unwrap();
+        let (stop, _) = session.begin(&request);
+        assert_eq!(
+            session.deadline(),
+            session
+                .started
+                .map(|start| start + Duration::from_secs(60) - session.elapsed)
+        );
+        assert_eq!(session.display.budget_notice, warning);
+        assert_eq!(session.display.usage.as_ref().unwrap().total_tokens, 80);
+        let after_resume = Usage {
+            input_tokens: 10,
+            output_tokens: 5,
+            total_tokens: 15,
+        };
+        session.observe_usage(&before_pause, &after_resume);
+        session.observe_usage(&before_pause, &after_resume);
+        assert_eq!(session.display.usage.as_ref().unwrap().total_tokens, 95);
+        assert!(stop.borrow().is_empty());
+
+        // A final usage report during pause can end the whole session.
+        session
+            .control
+            .as_ref()
+            .unwrap()
+            .send_replace("pause".into());
+        session.observe_usage(
+            &before_pause,
+            &Usage {
+                input_tokens: 16,
+                total_tokens: 21,
+                ..after_resume
+            },
+        );
+        assert!(session.display.budget_notice.contains("Token 上限"));
+        session.finish(&stop.borrow(), Ok(()));
+        assert_eq!(session.display.phase, "idle");
+
+        let request = session
+            .prepare_start(&db, "start", None, || Ok(()))
+            .unwrap();
+        let (stop, _) = session.begin(&request);
+        assert!(session.display.usage.is_none());
+        assert!(session.display.budget_notice.is_empty());
+        assert_eq!(session.elapsed, Duration::ZERO);
+        session.observe_usage(
+            &Usage::default(),
+            &Usage {
+                input_tokens: 90,
+                output_tokens: 10,
+                total_tokens: 100,
+            },
+        );
+        assert_eq!(stop.borrow().as_str(), "stop");
+        assert!(session.display.budget_notice.contains("Token 上限"));
+    }
+}
+
 const HOST: &str = "ws-test.cn-beijing.maas.aliyuncs.com";
 
 fn previously_authorized_microphone() -> Database {

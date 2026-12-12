@@ -17,6 +17,10 @@ interface Consent {
   source: AudioSource;
   host: string;
 }
+interface Limits {
+  maxMinutes: number;
+  maxTokens: number;
+}
 export function SessionControls({ state, run }: ControlsProps) {
   const live = state.live;
   const active = !["", "idle", "paused"].includes(live.phase);
@@ -28,6 +32,9 @@ export function SessionControls({ state, run }: ControlsProps) {
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [limits, setLimits] = useState<Limits>();
+  const [limitsSaved, setLimitsSaved] = useState(false);
+  const paused = live.phase === "paused";
   const source = options?.source;
   const microphone = source === "microphone";
   useEffect(() => {
@@ -36,6 +43,9 @@ export function SessionControls({ state, run }: ControlsProps) {
       .catch((e) => setError(errorText(e)));
     void invoke<{ config: { targetLanguage: string } }>("cloud_settings")
       .then((s) => setTarget(s.config.targetLanguage))
+      .catch((e) => setError(errorText(e)));
+    void invoke<Limits>("session_limits")
+      .then(setLimits)
       .catch((e) => setError(errorText(e)));
   }, []);
   useEffect(() => {
@@ -86,6 +96,18 @@ export function SessionControls({ state, run }: ControlsProps) {
         }
         await invoke("live_action", { action, consent: confirmed });
       } finally { setBusy(false); }
+    });
+  }
+  function saveLimits() {
+    if (!limits) return;
+    void run(async () => {
+      setBusy(true);
+      try {
+        await invoke("save_session_limits", { limits });
+        setLimitsSaved(true);
+      } finally {
+        setBusy(false);
+      }
     });
   }
   return (
@@ -179,8 +201,14 @@ export function SessionControls({ state, run }: ControlsProps) {
         {live.error && <p role="alert">{live.error}</p>}
         {live.status && <p role="status">{live.status}</p>}
         <p className="muted">
-          {live.usage ? `百炼累计返回用量 · 输入 ${live.usage.inputTokens} · 输出 ${live.usage.outputTokens} · 合计 ${live.usage.totalTokens} tokens` : "等待百炼返回用量"}
-          {live.connections > 0 && ` · 已建立 ${live.connections} 次连接`}
+          {live.phase === "monitor"
+            ? "本地电平测试不计入云用量"
+            : live.usage
+              ? `百炼累计返回用量 · 输入 ${live.usage.inputTokens} · 输出 ${live.usage.outputTokens} · 合计 ${live.usage.totalTokens} tokens`
+              : "等待百炼返回用量"}
+          {live.phase !== "monitor" &&
+            live.connections > 0 &&
+            ` · 已建立 ${live.connections} 次连接`}
         </p>
         {error && <p role="alert">{error}</p>}
         <dialog ref={consentDialog} className="privacy-dialog" aria-labelledby="privacy-title">
@@ -220,7 +248,7 @@ export function SessionControls({ state, run }: ControlsProps) {
             停止
           </button>
           <button
-            disabled={active || busy || !options || options.editing}
+            disabled={active || paused || busy || !options || options.editing}
             onClick={() => action("monitor")}
           >
             仅测试电平
@@ -228,12 +256,57 @@ export function SessionControls({ state, run }: ControlsProps) {
         </div>
       </section>
       <section className="card">
+        <h3>用量提醒与会话上限</h3>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            saveLimits();
+          }}
+        >
+          <fieldset disabled={active || paused || busy || !limits}>
+            <label>
+              时长上限（分钟）
+              <input
+                type="number"
+                min="0"
+                max="1440"
+                step="1"
+                value={limits?.maxMinutes ?? 0}
+                onChange={(event) => {
+                  if (!limits) return;
+                  setLimits({ ...limits, maxMinutes: Number(event.target.value) });
+                  setLimitsSaved(false);
+                }}
+              />
+            </label>
+            <label>
+              Token 上限
+              <input
+                type="number"
+                min="0"
+                max="1000000000"
+                step="1"
+                value={limits?.maxTokens ?? 0}
+                onChange={(event) => {
+                  if (!limits) return;
+                  setLimits({ ...limits, maxTokens: Number(event.target.value) });
+                  setLimitsSaved(false);
+                }}
+              />
+            </label>
+            <button type="submit">保存会话上限</button>
+          </fieldset>
+        </form>
+        <p className="muted">
+          设为 0 即关闭对应上限。翻译运行期间计时，暂停不计时。Token 用量达到
+          80% 时提醒。达到任一上限时停止发送音频。Token
+          上限按百炼已返回的用量执行，最终用量可能超过设定值。
+        </p>
+        {limitsSaved && <p role="status">会话上限已保存，下次开始时生效。</p>}
+      </section>
+      <section className="card">
         <h3>当前字幕</h3>
-        {live.segments.length ? (
-          <Transcript rows={live.segments} mode={state.overlay.mode} />
-        ) : (
-          <p>尚无字幕</p>
-        )}
+        <Transcript rows={live.segments} mode={state.overlay.mode} />
         <div className="button-row">
           {["freeze", "clear"].map((action) => (
             <button
