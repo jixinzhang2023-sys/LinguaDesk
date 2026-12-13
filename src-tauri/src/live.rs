@@ -236,10 +236,35 @@ fn save_audio_settings(db: &Database, options: Options) -> Result<()> {
 pub struct Consent {
     source: audio::Source,
     host: String,
+    application: Option<audio::Endpoint>,
 }
 impl Consent {
+    fn for_input(options: &Options, host: String) -> Result<Self> {
+        Ok(Self {
+            source: options.source,
+            host,
+            application: options.application()?,
+        })
+    }
+
     fn key(&self) -> String {
         format!("consent_v4_{}_{}", self.source.label(), self.host)
+    }
+
+    fn granted(&self, db: &Database) -> Result<bool> {
+        let key = self.key();
+        match &self.application {
+            Some(app) => Ok(db.get::<String>(&key)?.as_ref() == Some(&app.id)),
+            None => Ok(db.get::<bool>(&key)?.unwrap_or(false)),
+        }
+    }
+
+    fn grant(&self, db: &Database) -> Result<()> {
+        let key = self.key();
+        match &self.application {
+            Some(app) => db.set(&key, &app.id),
+            None => db.set(&key, &true),
+        }
     }
 }
 
@@ -278,11 +303,8 @@ pub fn consent_status(state: tauri::State<AppState>) -> Result<ConsentStatus> {
     let options = AudioSettings::confirmed(&db)?;
     let config: Config = db.get("qwen_config")?.unwrap_or_default();
     config.validate()?;
-    let scope = Consent {
-        source: options.source,
-        host: config.host,
-    };
-    let required = !db.get::<bool>(&scope.key())?.unwrap_or(false);
+    let scope = Consent::for_input(&options, config.host)?;
+    let required = !scope.granted(&db)?;
     Ok(ConsentStatus { scope, required })
 }
 #[tauri::command]
@@ -429,21 +451,17 @@ impl Session {
             let config: Config = db.get("qwen_config")?.unwrap_or_default();
             config.validate()?;
             check_key()?;
-            let scope = Consent {
-                source: options.source,
-                host: config.host.clone(),
-            };
+            let scope = Consent::for_input(&options, config.host.clone())?;
             if consent.is_some_and(|confirmed| confirmed != &scope) {
                 return Err(fail("音源或工作空间已更改，请重新确认后开始"));
             }
-            let key = scope.key();
-            if !db.get::<bool>(&key)?.unwrap_or(false) {
+            if !scope.granted(db)? {
                 if consent.is_none() {
                     return Err(fail(
                         "请在实时字幕页确认当前音源和工作空间的音频发送说明后开始",
                     ));
                 }
-                db.set(&key, &true)?;
+                scope.grant(db)?;
             }
             Some(CloudSession {
                 phrases: db.phrases(&config.target_language)?,
@@ -581,11 +599,12 @@ async fn stream(
 ) -> Result<()> {
     let source = request.options.source;
     let started = Instant::now();
+    let (opened, mut ready) = watch::channel(false);
     run_input(
         request,
         stop,
         mute,
-        |options, stop, mute, output| {
+        move |options, stop, mute, output| {
             let app = app.clone();
             tokio::spawn(audio::supervise(
                 options,
@@ -593,6 +612,9 @@ async fn stream(
                 mute,
                 output,
                 move |device| {
+                    if device.is_some() {
+                        opened.send_replace(true);
+                    }
                     publish(&app, |s| {
                         s.display.active_input =
                             device.map(|device| ActiveInput { source, device });
@@ -600,7 +622,23 @@ async fn stream(
                 },
             ))
         },
-        |cloud, rx, stop, mute| translate(app, source, cloud, rx, stop, mute),
+        |cloud, mut rx, mut stop, mute| async move {
+            if source == audio::Source::Application {
+                // Activation may fail even if the selected process was alive at confirmation.
+                let started = tokio::select! {
+                    biased;
+                    _ = stop.changed() => return Ok(()),
+                    result = ready.wait_for(|opened| *opened) => result.is_ok(),
+                };
+                if !started {
+                    return match rx.recv().await {
+                        Some(Err(error)) => Err(error),
+                        _ => Err(fail("无法启动指定应用的声音采集，请重新选择")),
+                    };
+                }
+            }
+            translate(app, source, cloud, rx, stop, mute).await
+        },
         |chunk| {
             publish(app, |s| {
                 s.display.level = if s.display.muted { 0. } else { chunk.level };

@@ -22,7 +22,12 @@ export interface Segment {
   sourceFinal: boolean;
   translationFinal: boolean;
 }
-export type AudioSource = "system" | "microphone";
+export const audioSourceLabels = {
+  system: "系统声音",
+  application: "指定应用",
+  microphone: "麦克风",
+};
+export type AudioSource = keyof typeof audioSourceLabels;
 
 export interface LiveView {
   usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null;

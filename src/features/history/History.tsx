@@ -1,10 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { errorText } from "../../stores/desktop";
+import { audioSourceLabels, type AudioSource } from "../../types/desktop";
 
 interface Session {
   id: number;
-  audioSource: string;
+  audioSource: AudioSource;
   targetLanguage: string;
   startedAt: number;
   segmentCount: number;
@@ -126,7 +127,7 @@ export function History() {
                 setSelected(session.id);
                 setSegments(rows);
               })}>
-                {new Date(session.startedAt * 1000).toLocaleString("zh-CN")} · {session.audioSource === "microphone" ? "麦克风" : "系统声音"} · {session.targetLanguage} · {session.segmentCount} 段
+                {new Date(session.startedAt * 1000).toLocaleString("zh-CN")} · {audioSourceLabels[session.audioSource]} · {session.targetLanguage} · {session.segmentCount} 段
               </button>
             </li>
           ))}

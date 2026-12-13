@@ -86,7 +86,7 @@ export function Settings(props: ControlsProps) {
         <section className="card">
           <h3>Language / Audio</h3>
           <p className="muted">
-            在百炼配置中选择目标语言，在实时字幕页选择音频来源、设备和静音门限。
+            在百炼配置中选择目标语言，在实时字幕页选择播放设备、指定应用或麦克风，并设置静音门限。
           </p>
         </section>
         <section className="card">
