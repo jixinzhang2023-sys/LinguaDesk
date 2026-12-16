@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use wasapi::*;
+mod application;
+use application::Target;
 
 struct Apartment;
 impl Apartment {
@@ -33,9 +35,9 @@ fn device_error(e: WasapiError) -> AppError {
         _ => AppError::DeviceUnavailable,
     }
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Endpoint {
-    id: String,
+    pub id: String,
     name: String,
 }
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,22 +45,27 @@ pub struct Endpoint {
 pub enum Source {
     #[default]
     System,
+    Application,
     Microphone,
 }
 impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "system",
+            Self::Application => "application",
             Self::Microphone => "microphone",
         }
     }
     fn direction(self) -> Direction {
         match self {
-            Self::System => Direction::Render,
+            Self::System | Self::Application => Direction::Render,
             Self::Microphone => Direction::Capture,
         }
     }
     fn error(self, error: WasapiError) -> AppError {
+        if self == Self::Application {
+            return fail("无法采集指定应用的声音，请确认应用仍在运行并重新选择");
+        }
         if self == Self::System {
             return device_error(error);
         }
@@ -75,6 +82,9 @@ impl Source {
 }
 pub fn endpoints(source: Source) -> Result<Vec<Endpoint>> {
     let _apt = Apartment::enter()?;
+    if source == Source::Application {
+        return application::endpoints();
+    }
     let device_error = |e| source.error(e);
     let list = DeviceEnumerator::new()
         .map_err(device_error)?
@@ -110,12 +120,19 @@ impl Default for Options {
     }
 }
 impl Options {
+    pub fn application(&self) -> Result<Option<Endpoint>> {
+        if self.source == Source::Application {
+            return Ok(Some(Target::resolve(&self.device)?.endpoint));
+        }
+        Ok(None)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !(0.001..=0.1).contains(&self.threshold) {
-            Err(fail("静音门限超出范围"))
-        } else {
-            Ok(())
+            return Err(fail("静音门限超出范围"));
         }
+        self.application()?;
+        Ok(())
     }
 }
 pub struct Chunk {
@@ -187,20 +204,39 @@ pub fn capture(
 ) -> Result<()> {
     let _apt = Apartment::enter()?;
     let device_error = |e| opts.source.error(e);
-    let enumerator = DeviceEnumerator::new().map_err(device_error)?;
-    let d = if opts.device.is_empty() {
-        enumerator.get_default_device(opts.source.direction())
+    let target = (opts.source == Source::Application)
+        .then(|| Target::resolve(&opts.device))
+        .transpose()?;
+    let mut default_monitor = None;
+    let (mut client, rate, channels, endpoint) = if let Some(target) = &target {
+        // Process loopback has no endpoint mix format. Include only the chosen process tree.
+        let client =
+            AudioClient::new_application_loopback_client(target.pid, true).map_err(device_error)?;
+        (client, 48_000, 2, target.endpoint.clone())
     } else {
-        enumerator.get_device(&opts.device)
-    }
-    .map_err(device_error)?;
-    if d.get_direction() != opts.source.direction() {
-        return Err(fail("所选设备与音频来源不匹配"));
-    }
-    let mut client = d.get_iaudioclient().map_err(device_error)?;
-    let mix = client.get_mixformat().map_err(device_error)?;
-    let rate = mix.get_samplespersec();
-    let channels = mix.get_nchannels();
+        let enumerator = DeviceEnumerator::new().map_err(device_error)?;
+        let device = if opts.device.is_empty() {
+            let device = enumerator.get_default_device(opts.source.direction());
+            default_monitor = Some(enumerator);
+            device
+        } else {
+            enumerator.get_device(&opts.device)
+        }
+        .map_err(device_error)?;
+        if device.get_direction() != opts.source.direction() {
+            return Err(fail("所选设备与音频来源不匹配"));
+        }
+        let client = device.get_iaudioclient().map_err(device_error)?;
+        let mix = client.get_mixformat().map_err(device_error)?;
+        let id = device.get_id().map_err(device_error)?;
+        let name = device.get_friendlyname().unwrap_or_else(|_| id.clone());
+        (
+            client,
+            mix.get_samplespersec(),
+            mix.get_nchannels(),
+            Endpoint { id, name },
+        )
+    };
     if rate == 0 || channels == 0 {
         return Err(fail("设备格式无效"));
     }
@@ -218,7 +254,7 @@ pub fn capture(
             Direction::Capture,
             StreamMode::EventsShared {
                 autoconvert: true,
-                buffer_duration_hns: 200_000,
+                buffer_duration_hns: if target.is_some() { 0 } else { 200_000 },
             },
             None,
         )
@@ -226,7 +262,13 @@ pub fn capture(
     let wake = client.set_get_eventhandle().map_err(device_error)?;
     let input = client.get_audiocaptureclient().map_err(device_error)?;
     let stride = 4 * channels as usize;
-    let mut buffer = vec![0; client.get_buffer_size().map_err(device_error)? as usize * stride];
+    // GetBufferSize can report bogus sizes for process loopback. Bound its packet to one second.
+    let frames = if target.is_some() {
+        rate
+    } else {
+        client.get_buffer_size().map_err(device_error)?
+    };
+    let mut buffer = vec![0; frames as usize * stride];
     let mut converter = Converter {
         rate,
         filled: 0,
@@ -238,7 +280,7 @@ pub fn capture(
     let mut last_tick = start;
     let mut last_packet = start;
     let mut seq = 0;
-    let device_id = d.get_id().map_err(device_error)?;
+    let device_id = endpoint.id.clone();
     let mut checked_device = Instant::now();
     let mut awake = std::time::SystemTime::now();
     let mut epoch = 0;
@@ -253,22 +295,26 @@ pub fn capture(
         })
         .map_err(|_| fail("音频队列已满或关闭，会话已停止"))
     };
-    let device_name = d.get_friendlyname().unwrap_or_else(|_| device_id.clone());
     if !stop.borrow().is_empty() || tx.is_closed() {
         return Ok(());
     }
     client.start_stream().map_err(device_error)?;
-    on_open(Endpoint {
-        id: device_id.clone(),
-        name: device_name,
-    });
+    if let Some(target) = &target {
+        target.check_running()?;
+    }
+    on_open(endpoint);
     while stop.borrow().is_empty() && !tx.is_closed() {
         let _ = wake.wait_for_event(40);
         if awake.elapsed().unwrap_or(Duration::MAX) > Duration::from_secs(8) {
             return Err(AppError::Suspended);
         }
         awake = std::time::SystemTime::now();
-        if opts.device.is_empty() && checked_device.elapsed() >= Duration::from_secs(1) {
+        if let Some(target) = &target {
+            target.check_running()?;
+        } else if let Some(enumerator) = default_monitor
+            .as_ref()
+            .filter(|_| checked_device.elapsed() >= Duration::from_secs(1))
+        {
             let current = enumerator
                 .get_default_device(opts.source.direction())
                 .map_err(device_error)?;
@@ -285,6 +331,9 @@ pub fn capture(
                 > 0
         {
             let (n, info) = input.read_from_device(&mut buffer).map_err(device_error)?;
+            if let Some(target) = &target {
+                target.check_running()?;
+            }
             last_packet = Instant::now();
             let current = *mute.borrow();
             if current != epoch {

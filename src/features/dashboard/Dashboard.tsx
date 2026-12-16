@@ -1,5 +1,5 @@
 import { phaseLabel } from "../../components/Transcript";
-import type { LiveView } from "../../types/desktop";
+import { audioSourceLabels, type LiveView } from "../../types/desktop";
 import { ArrowUpRight, AudioLines, Monitor, ShieldCheck } from "lucide-react";
 export function Dashboard({
   navigate,
@@ -27,7 +27,7 @@ export function Dashboard({
         <section className="card metric">
           <Monitor />
           <span>音频来源</span>
-          <strong>{live.activeInput ? (live.activeInput.source === "microphone" ? "麦克风" : "系统声音") : "未打开设备"}</strong>
+          <strong>{live.activeInput ? audioSourceLabels[live.activeInput.source] : "未打开设备"}</strong>
           {live.activeInput && <small>{live.activeInput.device.name}{live.muted ? " · 已静音" : ""}</small>}
         </section>
         <section className="card metric">

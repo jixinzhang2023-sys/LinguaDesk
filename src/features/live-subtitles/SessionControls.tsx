@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ControlsProps } from "../../components/OverlayControls";
 import { Transcript, phaseLabel } from "../../components/Transcript";
 import { errorText } from "../../stores/desktop";
-import type { AudioSource } from "../../types/desktop";
+import { audioSourceLabels, type AudioSource } from "../../types/desktop";
 interface Options {
   source: AudioSource;
   device: string;
@@ -16,6 +16,7 @@ interface AudioSettings extends Options {
 interface Consent {
   source: AudioSource;
   host: string;
+  application: { id: string; name: string } | null;
 }
 interface Limits {
   maxMinutes: number;
@@ -37,6 +38,10 @@ export function SessionControls({ state, run }: ControlsProps) {
   const paused = live.phase === "paused";
   const source = options?.source;
   const microphone = source === "microphone";
+  const application = source === "application";
+  const applicationListMode = application && (active ? "active" : options?.editing ? "edit" : "idle");
+  const selectedAvailable = devices.some((device) => device.id === options?.device);
+  const canStart = !active && !busy && options && !options.editing && (!application || selectedAvailable);
   useEffect(() => {
     void invoke<AudioSettings>("audio_options")
       .then(setOptions)
@@ -57,7 +62,7 @@ export function SessionControls({ state, run }: ControlsProps) {
       .then((rows) => current && setDevices(rows))
       .catch((e) => current && setError(errorText(e)));
     return () => { current = false; };
-  }, [source, refresh]);
+  }, [source, refresh, applicationListMode]);
   function changeAudioSettings(update: () => Promise<AudioSettings>) {
     void run(async () => {
       setBusy(true);
@@ -122,20 +127,27 @@ export function SessionControls({ state, run }: ControlsProps) {
               setOptions({ ...options, source: e.target.value as Options["source"], device: "" });
             }}>
               <option value="system">系统声音</option>
+              <option value="application">系统声音 · 指定应用</option>
               <option value="microphone">麦克风</option>
             </select>
           </label>
           <label>
-            {microphone ? "麦克风设备" : "播放设备"}
+            {application ? "目标应用" : microphone ? "麦克风设备" : "播放设备"}
             <select
               value={options?.device ?? ""}
               onChange={(e) =>
                 options && setOptions({ ...options, device: e.target.value })
               }
             >
-              <option value="">Windows 默认{microphone ? "麦克风" : "播放设备"}</option>
-              {options?.device && !devices.some((d) => d.id === options.device) && (
-                <option value={options.device}>已选设备暂不可用</option>
+              {application ? (
+                <option value="" disabled>请选择运行中的应用</option>
+              ) : (
+                <option value="">Windows 默认{microphone ? "麦克风" : "播放设备"}</option>
+              )}
+              {options?.device && !selectedAvailable && (
+                <option value={options.device} disabled>
+                  {application ? "已选应用不在列表中，请刷新或重新选择" : "已选设备暂不可用"}
+                </option>
               )}
               {devices.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -144,7 +156,15 @@ export function SessionControls({ state, run }: ControlsProps) {
               ))}
             </select>
           </label>
-          <button onClick={() => setRefresh((value) => value + 1)}>刷新设备</button>
+          <button onClick={() => setRefresh((value) => value + 1)}>
+            {application ? "刷新应用" : "刷新设备"}
+          </button>
+          {application && (
+            <p className="muted">
+              采集所选进程和子进程的声音。同名时优先选择未标记「后台音频」的进程。
+              浏览器可能包含多个标签页。应用重启后需重新选择。
+            </p>
+          )}
           <label>
             <input
               type="checkbox"
@@ -174,7 +194,7 @@ export function SessionControls({ state, run }: ControlsProps) {
         <div className="button-row">
           {options?.editing ? (
             <>
-              <button disabled={active || busy} onClick={saveAudio}>保存音频设置</button>
+              <button disabled={active || busy || (application && !selectedAvailable)} onClick={saveAudio}>保存音频设置</button>
               <button disabled={active || busy} onClick={() => updateAudio(false)}>放弃修改，使用上次设置</button>
             </>
           ) : (
@@ -184,7 +204,7 @@ export function SessionControls({ state, run }: ControlsProps) {
         {options?.editing && <p role="status">音频设置待确认。保存或放弃修改后，才能从页面、托盘或快捷键启动。</p>}
         <p>自动识别 → {target || "…"}　·　16 kHz 单声道</p>
         <p>实际音频输入 {live.activeInput
-          ? `${live.activeInput.source === "microphone" ? "麦克风" : "系统声音"} · ${live.activeInput.device.name}`
+          ? `${audioSourceLabels[live.activeInput.source]} · ${live.activeInput.device.name}`
           : "未打开设备"}</p>
         <p>
           {phaseLabel[live.phase]}　·　WebSocket{" "}
@@ -213,7 +233,9 @@ export function SessionControls({ state, run }: ControlsProps) {
         {error && <p role="alert">{error}</p>}
         <dialog ref={consentDialog} className="privacy-dialog" aria-labelledby="privacy-title">
           <h2 id="privacy-title">确认音频处理</h2>
-          <p>开始后将{consent?.source === "microphone" ? "麦克风音频" : "系统声音"}发送至阿里云百炼进行实时翻译，可能产生费用。</p>
+          <p>开始后将{consent?.application
+            ? `「${consent.application.name}」及其子进程的声音`
+            : consent?.source === "microphone" ? "麦克风音频" : "系统声音"}发送至阿里云百炼进行实时翻译，可能产生费用。</p>
           <p className="muted">工作空间 {consent?.host}</p>
           <p>原始音频在内存中处理。字幕历史默认关闭，可在 History 开启。暂停或停止会结束音频发送。网络恢复时会自动重连，休眠恢复后需要手动开始。</p>
           <div className="button-row">
@@ -228,7 +250,7 @@ export function SessionControls({ state, run }: ControlsProps) {
         <div className="button-row">
           <button
             className="primary"
-            disabled={active || busy || !options || options.editing}
+            disabled={!canStart}
             onClick={() => action("start")}
           >
             {live.phase === "paused" ? "继续" : "开始"}
@@ -248,7 +270,7 @@ export function SessionControls({ state, run }: ControlsProps) {
             停止
           </button>
           <button
-            disabled={active || paused || busy || !options || options.editing}
+            disabled={!canStart || paused}
             onClick={() => action("monitor")}
           >
             仅测试电平

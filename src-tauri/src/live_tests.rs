@@ -147,10 +147,12 @@ async fn all_start_entries_use_the_confirmed_system_device() {
         .prepare_start(&db, "start", None, || Ok(()))
         .is_err());
     let consent = Consent {
+        application: None,
         source: audio::Source::System,
         host: HOST.into(),
     };
     let stale_consent = Consent {
+        application: None,
         source: audio::Source::Microphone,
         host: HOST.into(),
     };
