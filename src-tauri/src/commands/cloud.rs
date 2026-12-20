@@ -30,13 +30,19 @@ pub fn cloud_settings(state: tauri::State<AppState>) -> Result<CloudSettings> {
     })
 }
 #[tauri::command]
-pub fn save_cloud(state: tauri::State<AppState>, config: Config) -> Result<()> {
+pub fn save_cloud(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    config: Config,
+) -> Result<()> {
     config.validate()?;
     state
         .db
         .lock()
         .map_err(|_| AppError::State)?
-        .set("qwen_config", &config)
+        .set("qwen_config", &config)?;
+    crate::typing::dismiss(&app);
+    Ok(())
 }
 #[tauri::command]
 pub async fn edit_cloud_key(window: tauri::WebviewWindow) -> Result<()> {

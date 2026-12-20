@@ -19,6 +19,7 @@ export function Settings(props: ControlsProps) {
     state.shortcuts.lock,
     state.shortcuts.dashboard,
     state.shortcuts.pause,
+    state.shortcuts.typing,
   ]);
   const labels: Record<keyof Shortcuts, string> = {
     toggle: "开始 / 停止翻译",
@@ -26,6 +27,7 @@ export function Settings(props: ControlsProps) {
     overlay: "显示 / 隐藏字幕",
     lock: "锁定 / 解锁字幕",
     dashboard: "打开主窗口",
+    typing: "显示 / 关闭打字翻译（可选）",
   };
   return (
     <div className="settings-stack">
@@ -58,6 +60,7 @@ export function Settings(props: ControlsProps) {
             <label key={k}>
               {labels[k]}
               <input
+                id={k === "typing" ? "typing-shortcut" : undefined}
                 value={keys[k]}
                 onChange={(e) => {
                   setSaved(false);

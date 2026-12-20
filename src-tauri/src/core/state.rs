@@ -50,6 +50,8 @@ pub struct Shortcuts {
     pub dashboard: String,
     #[serde(default)]
     pub pause: String,
+    #[serde(default)]
+    pub typing: String,
 }
 impl Default for Shortcuts {
     fn default() -> Self {
@@ -59,14 +61,8 @@ impl Default for Shortcuts {
             lock: "Alt+L".into(),
             dashboard: "Alt+D".into(),
             pause: String::new(),
+            typing: String::new(),
         }
-    }
-}
-impl Shortcuts {
-    pub fn values(&self) -> impl Iterator<Item = &str> {
-        [&*self.toggle, &*self.overlay, &*self.lock, &*self.dashboard]
-            .into_iter()
-            .chain((!self.pause.is_empty()).then_some(self.pause.as_str()))
     }
 }
 #[derive(Clone, Serialize)]

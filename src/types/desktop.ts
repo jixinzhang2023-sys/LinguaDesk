@@ -13,6 +13,7 @@ export interface Shortcuts {
   lock: string;
   dashboard: string;
   pause: string;
+  typing: string;
 }
 export interface Segment {
   id: string;

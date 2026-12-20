@@ -2,6 +2,13 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_state",
+            "typing_settings",
+            "save_typing",
+            "test_typing",
+            "open_composer",
+            "finish_composer",
+            "translate_draft",
+            "cancel_typing",
             "playback_devices",
             "audio_options",
             "edit_audio",

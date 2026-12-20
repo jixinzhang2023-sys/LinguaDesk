@@ -14,6 +14,7 @@
     "allow-get-state","allow-playback-devices","allow-audio-options","allow-edit-audio","allow-save-audio","allow-live-action","allow-display-action",
     "allow-update-overlay",
     "allow-save-shortcuts",
+    "allow-typing-settings","allow-save-typing","allow-test-typing","allow-open-composer",
     "allow-save-theme","allow-cloud-settings","allow-save-cloud","allow-edit-cloud-key","allow-test-cloud","allow-cancel-probe"
   ]
 }

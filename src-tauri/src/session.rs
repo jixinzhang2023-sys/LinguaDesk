@@ -330,9 +330,7 @@ async fn run_with(
         task.abort();
     }
     drop(prepared);
-    if result.is_err() {
-        return result;
-    }
+    result?;
     // The retiring stream already received session.finish and keeps its original deadline.
     if let Some(mut connection) = active {
         let generation = connection.generation;
@@ -365,5 +363,5 @@ async fn run_with(
     if completed.total_tokens > reported.total_tokens {
         emit(Event::Usage(completed));
     }
-    result
+    Ok(())
 }

@@ -1,4 +1,5 @@
-import { Transcript, phaseLabel } from "../components/Transcript";
+import { OverlayTranscript } from "../components/OverlayTranscript";
+import { phaseLabel } from "../components/Transcript";
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
@@ -6,6 +7,7 @@ import {
   History as HistoryIcon,
   Settings as SettingsIcon,
   AudioLines,
+  Keyboard,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useDesktop } from "../hooks/useDesktop";
@@ -13,15 +15,24 @@ import { Dashboard } from "../features/dashboard/Dashboard";
 import { LiveSubtitles } from "../features/live-subtitles/LiveSubtitles";
 import { History } from "../features/history/History";
 import { Settings } from "../features/settings/Settings";
+import { TypingPage } from "../features/typing/TypingPage";
+import { Composer } from "../features/typing/Composer";
 const isOverlay =
   new URLSearchParams(location.search).get("window") === "overlay";
 const navigation = [
   { name: "Dashboard", label: "总览", icon: LayoutDashboard },
   { name: "Live Subtitles", label: "实时字幕", icon: Captions },
+  { name: "Typing", label: "打字翻译", icon: Keyboard },
   { name: "History", label: "历史记录", icon: HistoryIcon },
   { name: "Settings", label: "设置", icon: SettingsIcon },
 ];
 export function App() {
+  const params = new URLSearchParams(location.search);
+  if (params.get("window") === "composer")
+    return <Composer id={Number(params.get("id"))} />;
+  return <DesktopApp />;
+}
+function DesktopApp() {
   const { state, error, run } = useDesktop();
   const [page, setPage] = useState("Dashboard");
   useEffect(() => {
@@ -35,26 +46,13 @@ export function App() {
         style={{
           background: `rgba(16, 22, 33, ${state?.overlay.opacity ?? 0.85})`,
           fontFamily: state?.overlay.fontFamily,
-          fontSize: state?.overlay.fontSize ?? 26,
-          lineHeight: state?.overlay.lineHeight ?? 1.5,
         }}
         onPointerDown={(e) => {
           if (e.button === 0 && state && !state.overlay.locked)
             void run(() => getCurrentWindow().startDragging());
         }}
       >
-        <span className="overlay-caption">
-          LINGUADESK · {state?.overlay.locked ? "已锁定" : "拖动此处移动窗口"}
-        </span>
-        <Transcript
-          rows={state?.live.segments ?? []}
-          mode={state?.overlay.mode ?? "bilingual"}
-          latestOnly
-        />
-        <small>{phaseLabel[state?.live.phase ?? ""]}</small>
-        {state?.live.budgetNotice && (
-          <small role="status">{state.live.budgetNotice}</small>
-        )}
+        <OverlayTranscript state={state} error={error} />
         {state && !state.overlay.locked && (
           <span
             className="resize-handle"
@@ -70,7 +68,6 @@ export function App() {
             ◢
           </span>
         )}
-        {error && <small role="alert">{error}</small>}
       </main>
     );
   return (
@@ -81,7 +78,7 @@ export function App() {
             <AudioLines size={24} />
           </div>
           <div>
-            LinguaDesk<small>桌面实时语音翻译</small>
+            LinguaDesk<small>桌面语音与打字翻译</small>
           </div>
         </div>
         <nav>
@@ -101,7 +98,7 @@ export function App() {
         </nav>
         <div className="sidebar-footer">
           <span className="status-dot" /> 桌面就绪
-          <small>实时语音翻译</small>
+          <small>实时字幕 · 打字翻译</small>
         </div>
       </aside>
       <main className="main-content">
@@ -112,7 +109,7 @@ export function App() {
           </div>
           <span className="connection">
             <span className="status-dot neutral" />
-            {phaseLabel[state?.live.phase ?? ""]}
+            字幕 · {phaseLabel[state?.live.phase ?? ""]}
           </span>
         </header>
         {error && (
@@ -141,6 +138,17 @@ export function App() {
           <LiveSubtitles state={state} run={run} />
         ) : page === "History" ? (
           <History />
+        ) : page === "Typing" ? (
+          <TypingPage
+            shortcut={state.shortcuts.typing}
+            settings={(hotkey) => {
+              setPage("Settings");
+              requestAnimationFrame(() => {
+                if (hotkey) document.getElementById("typing-shortcut")?.focus();
+                else window.scrollTo(0, 0);
+              });
+            }}
+          />
         ) : (
           <Settings state={state} run={run} />
         )}

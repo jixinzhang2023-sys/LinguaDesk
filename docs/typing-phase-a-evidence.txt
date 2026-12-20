@@ -1,0 +1,90 @@
+LinguaDesk · Phase A · 2026-12-16
+截取自各轮前台激活后的探针输出。省略进程 ID 和启动等待行。各轮时间独立，单位为毫秒。
+
+=== 微软拼音首轮，早期观察器仅订阅 Composition，final 列不作为证据 ===
+foreground class=OpusApp
+focus=_WwG top=OpusApp lang=0804 foreground=True
+NativeOM=matched
+UIA subscribe=0x00000000
+0 lang=0804 empty n=0 caret=0 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+31419 lang=0804 other n=1 caret=1 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+40730 lang=0804 other n=2 caret=2 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+56023 lang=0804 empty n=0 caret=0 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+60801 lang=0804 other n=1 caret=1 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+63899 lang=0804 other n=2 caret=2 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+67805 lang=0804 han n=1 caret=1 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+end 75072
+
+=== 微软拼音复测，分别订阅 Composition 与 CompositionFinalized。固定样本允许写回 ===
+foreground class=OpusApp
+focus=_WwG top=OpusApp lang=0804 foreground=True
+NativeOM=matched
+UIA subscribe=0x00000000
+0 lang=0804 empty n=0 caret=0 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+9983 lang=0804 other n=1 caret=1 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+timer 1275ms at 11269ms
+13605 lang=0804 ni n=2 caret=2 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+timer 1244ms at 14872ms
+17895 lang=0804 other n=4 caret=4 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+timer 1374ms at 19285ms
+21992 lang=0804 other n=5 caret=5 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+timer 1395ms at 23399ms
+25595 lang=0804 other n=6 caret=6 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+timer 1344ms at 26960ms
+39860 lang=0804 ni-hao n=2 caret=2 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+timer 1205ms at 41170ms
+PASS fixed phrase, waiting for Ctrl+Z
+41867 lang=0804 fixed-result n=5 caret=5 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+47872 lang=0804 ni-hao n=2 caret=2 control=50030 available=0 focus=-1 root=-1 composition=0 final=0 imm=1/1025
+PASS restored original, stop
+end 47939
+
+=== 短延迟回放，初版竞态实验 ===
+foreground class=OpusApp
+focus=_WwG top=OpusApp lang=0804 foreground=True
+NativeOM=matched
+PASS range 9->39 prefix+bold caret undo
+PASS range 4->39 prefix+bold caret undo
+PASS range 12->3 prefix+bold caret undo
+PASS range 1->39 prefix+bold caret undo
+PASS range 12->3 prefix+bold caret undo
+PASS successive and undo second
+Bold: font=9999999 range=9999999 first=-1 second=0
+PASS blocked mixed bold, revisions and cross paragraph
+trials=30
+trials=60
+trials=90
+trials=120
+PASS trials stable/append/revert/switch/change/move 20,20,20,20,20,20 elapsed=21584ms
+Forced race: overwritten=10/10
+
+=== 长延迟回放及两类竞态。末尾第二实例未获前台，另行复测 ===
+foreground class=OpusApp
+focus=_WwG top=OpusApp lang=0804 foreground=True
+NativeOM=matched
+PASS range 9->39 prefix+bold caret undo
+PASS range 4->39 prefix+bold caret undo
+PASS range 12->3 prefix+bold caret undo
+PASS range 1->39 prefix+bold caret undo
+PASS range 12->3 prefix+bold caret undo
+PASS successive and undo second
+Bold: font=9999999 range=9999999 first=-1 second=0
+PASS blocked mixed bold, revisions and cross paragraph
+trials=30
+trials=60
+trials=90
+trials=120
+PASS trials stable/append/revert/switch/change/move 20,20,20,20,20,20 elapsed=47513ms
+Forced race: overwritten=10/10
+Forced append: incorrect=0/10 caret off end=10/10
+FAIL System.Exception: secondary window not active
+   在 WordProbe.Must(Boolean ok, String name)
+   在 WordProbe.SeparateInstance()
+   在 WordProbe.Main(String[] args)
+
+=== 第二实例独立复测，切换到测试窗口后重新核对 ===
+foreground class=OpusApp
+focus=_WwG top=OpusApp lang=0804 foreground=True
+NativeOM=matched
+Waiting for separate Word process
+PASS same content, different Word process blocked

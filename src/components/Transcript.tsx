@@ -10,18 +10,10 @@ export const phaseLabel: Record<string, string> = {
   paused: "已暂停",
   stopping: "正在收尾",
 };
-export function Transcript({
-  rows,
-  mode,
-  latestOnly = false,
-}: {
-  rows: Segment[];
-  mode: string;
-  latestOnly?: boolean;
-}) {
+export function transcriptRows(rows: Segment[], mode: string) {
   let previousConnection: string | undefined;
   let previousSpeaker: number | null = null;
-  const visibleRows = rows.flatMap((row) => {
+  return rows.flatMap((row) => {
     const source = mode === "translation" ? "" : row.source;
     const translation = mode === "source" ? "" : row.translation;
     if (!source && !translation) return [];
@@ -35,35 +27,36 @@ export function Transcript({
     const speaker = row.speaker;
     const showSpeaker = speaker != null && speaker !== previousSpeaker;
     if (speaker != null) previousSpeaker = speaker;
-    return [{ row, source, translation, showSpeaker }];
+    return [{ row, source, translation, showSpeaker, connection }];
   });
+}
 
+export function Transcript({ rows, mode }: { rows: Segment[]; mode: string }) {
+  const visibleRows = transcriptRows(rows, mode);
   if (!visibleRows.length) return <p>尚无字幕</p>;
   return (
     <>
-      {(latestOnly ? visibleRows.slice(-1) : visibleRows).map(
-        ({ row, source, translation, showSpeaker }) => {
-          const label = showSpeaker && (
-            <span className="speaker-label">说话人 {row.speaker}</span>
-          );
-          return (
-            <div className="subtitle-row" key={row.id}>
-              {source && (
-                <p lang="auto" className={row.sourceFinal ? "" : "partial"}>
-                  {label}
-                  {source}
-                </p>
-              )}
-              {translation && (
-                <p className={row.translationFinal ? "" : "partial"}>
-                  {!source && label}
-                  {translation}
-                </p>
-              )}
-            </div>
-          );
-        },
-      )}
+      {visibleRows.map(({ row, source, translation, showSpeaker }) => {
+        const label = showSpeaker && (
+          <span className="speaker-label">说话人 {row.speaker}</span>
+        );
+        return (
+          <div className="subtitle-row" key={row.id}>
+            {source && (
+              <p lang="auto" className={row.sourceFinal ? "" : "partial"}>
+                {label}
+                {source}
+              </p>
+            )}
+            {translation && (
+              <p className={row.translationFinal ? "" : "partial"}>
+                {!source && label}
+                {translation}
+              </p>
+            )}
+          </div>
+        );
+      })}
     </>
   );
 }

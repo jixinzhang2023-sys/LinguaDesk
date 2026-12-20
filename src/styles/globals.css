@@ -376,12 +376,16 @@ input[type="range"] {
   background: transparent !important;
 }
 .subtitle-overlay {
+  display: grid;
+  grid-template-rows: 18px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
   color: white;
   border: 1px solid #ffffff20;
   border-radius: 12px;
   width: 100vw;
   height: 100vh;
-  padding: 16px 26px;
+  padding: 6px 22px 8px;
   user-select: none;
   cursor: move;
   overflow: hidden;
@@ -389,18 +393,85 @@ input[type="range"] {
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 .overlay-caption {
-  display: block;
-  font-size: 10px;
-  letter-spacing: 1.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
   color: #b9c6db;
 }
-.subtitle-overlay p {
-  margin: 10px 0 2px;
+.overlay-caption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.subtitle-overlay small {
-  display: block;
-  font-size: 12px;
-  color: #adbbd0;
+.overlay-caption .speaker-label {
+  flex-shrink: 0;
+  font-size: inherit;
+  margin: 0;
+  color: #edf4ff;
+}
+.caption-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-height: 0;
+  text-shadow: 0 1px 3px #000a;
+}
+.caption-lane {
+  container-type: size;
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: center;
+  overflow: hidden;
+}
+.caption-source {
+  color: #e1e8f2;
+}
+[data-mode="bilingual"] .caption-source {
+  align-items: end;
+}
+[data-mode="bilingual"] .caption-translation {
+  align-items: start;
+}
+.caption-previous {
+  flex-shrink: 0;
+  align-self: start;
+  font-size: 11px;
+  line-height: min(100cqh, calc(var(--caption-size) * var(--caption-spacing)));
+  color: #c2d7ef;
+  margin-right: 8px;
+}
+.caption-slice {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  /* Fit at least one line, tightening the spacing for two when possible. */
+  font-size: min(var(--caption-size), calc(100cqh / 1.4));
+  line-height: min(100cqh, max(1.3em, calc(1em * var(--caption-spacing))));
+  max-height: 1lh;
+  overflow: hidden;
+}
+@supports (height: round(down, 100px, 1px)) {
+  .caption-slice {
+    --leading: max(1.3em, calc(1em * var(--caption-spacing)));
+    line-height: round(down, min(100cqh, var(--leading), max(1.3em, 50cqh)), 1px);
+    max-height: min(calc(var(--caption-limit) * 1lh), round(down, 100cqh, 1lh));
+  }
+}
+.caption-slice p {
+  flex: none;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.caption-pending {
+  font-size: min(0.85em, 17px);
+  color: #b9c6db;
 }
 @media (max-width: 900px) {
   aside {

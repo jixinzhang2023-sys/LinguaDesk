@@ -18,6 +18,7 @@ unsafe extern "system" fn power_event(context: *const c_void, kind: u32, _: *con
     let app = unsafe { &*context.cast::<AppHandle>() };
     if matches!(kind, PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC) {
         crate::live::suspend(app);
+        crate::typing::dismiss(app);
     }
     0
 }

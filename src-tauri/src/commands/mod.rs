@@ -46,7 +46,7 @@ pub fn update_overlay(app: AppHandle, overlay: OverlaySettings) -> Result<()> {
 pub fn save_shortcuts(app: AppHandle, shortcuts: Shortcuts) -> Result<()> {
     let state = app.state::<AppState>();
     let mut current = state.snapshot.lock().map_err(|_| AppError::State)?;
-    crate::shortcuts::replace(&app, &current.shortcuts, &shortcuts)?;
+    let notice = crate::shortcuts::replace(&app, &current.shortcuts, &shortcuts)?;
     if let Err(e) = state
         .db
         .lock()
@@ -57,7 +57,7 @@ pub fn save_shortcuts(app: AppHandle, shortcuts: Shortcuts) -> Result<()> {
         return Err(e);
     }
     current.shortcuts = shortcuts;
-    current.notice.clear();
+    current.notice = notice;
     drop(current);
     crate::broadcast(&app);
     Ok(())

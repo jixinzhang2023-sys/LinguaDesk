@@ -72,7 +72,7 @@ export function CloudSettings() {
             </select>
           </label>
           <label>
-            目标语言
+            字幕目标语言
             <select
               value={config.targetLanguage}
               onChange={(e) => update("targetLanguage", e.target.value)}
@@ -102,7 +102,7 @@ export function CloudSettings() {
           />
         </label>
         <label>
-          模型
+            语音模型
           <input
             value={config.model}
             onChange={(e) => update("model", e.target.value.trim())}
@@ -141,7 +141,7 @@ export function CloudSettings() {
               })
             }
           >
-            测试连接
+            测试语音连接
           </button>
         </div>
       </fieldset>

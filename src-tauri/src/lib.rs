@@ -10,6 +10,7 @@ mod security;
 mod session;
 mod shortcuts;
 mod subtitles;
+mod typing;
 use core::state::{AppState, OverlaySettings, Shortcuts, Snapshot};
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -48,9 +49,17 @@ pub fn run() {
                 .build(),
         )
         .manage(live::Live::default())
+        .manage(typing::Typing::default())
         .manage(commands::cloud::Probe::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
+            typing::typing_settings,
+            typing::save_typing,
+            typing::test_typing,
+            typing::open_composer,
+            typing::finish_composer,
+            typing::translate_draft,
+            typing::cancel_typing,
             live::playback_devices,
             live::audio_options,
             live::edit_audio,
@@ -147,11 +156,13 @@ pub fn run() {
             .resizable(!overlay.locked)
             .build()?
             .set_ignore_cursor_events(overlay.locked)?;
-            if let Err(e) = shortcuts::replace(app.handle(), &shortcuts, &shortcuts) {
-                notify(app.handle(), &e.to_string());
+            let conflicts = shortcuts::replace(app.handle(), &shortcuts, &shortcuts)?;
+            if !conflicts.is_empty() {
+                notify(app.handle(), &conflicts);
             }
             use tauri::menu::{Menu, MenuItem};
             let open = MenuItem::with_id(app, "open", "打开 LinguaDesk", true, None::<&str>)?;
+            let composer = MenuItem::with_id(app, "composer", "打字翻译", true, None::<&str>)?;
             let translation =
                 MenuItem::with_id(app, "start", "开始 / 继续翻译", true, None::<&str>)?;
             let pause = MenuItem::with_id(app, "pause", "暂停翻译", true, None::<&str>)?;
@@ -167,7 +178,16 @@ pub fn run() {
             let exit = MenuItem::with_id(app, "exit", "退出 LinguaDesk", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&open, &translation, &pause, &stop, &show, &lock, &exit],
+                &[
+                    &open,
+                    &composer,
+                    &translation,
+                    &pause,
+                    &stop,
+                    &show,
+                    &lock,
+                    &exit,
+                ],
             )?;
             let icon = app.default_window_icon().expect("application icon").clone();
             tauri::tray::TrayIconBuilder::with_id("main-tray")
@@ -177,6 +197,7 @@ pub fn run() {
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "composer" => typing::toggle(app, false),
                     action @ ("start" | "pause" | "stop") => {
                         if let Err(e) = live::act(app, action, None) {
                             notify(app, &e.to_string());
@@ -184,6 +205,7 @@ pub fn run() {
                         }
                     }
                     "exit" => {
+                        typing::dismiss(app);
                         let _ = app.global_shortcut().unregister_all();
                         let _ = live::act(app, "exit", None);
                     }

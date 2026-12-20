@@ -1,3 +1,4 @@
+pub mod mt;
 use crate::core::error::{AppError, Result};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -41,7 +42,7 @@ pub fn network(s: &str) -> AppError {
     AppError::Network(s.into())
 }
 impl Config {
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate_workspace(&self) -> Result<()> {
         if !["cn-beijing", "ap-southeast-1"].contains(&self.region.as_str()) {
             return Err(fail("请选择控制台地域"));
         }
@@ -59,6 +60,10 @@ impl Config {
                 "API Host 与地域或 Workspace 不匹配，请复制控制台主机名",
             ));
         }
+        Ok(())
+    }
+    pub fn validate(&self) -> Result<()> {
+        self.validate_workspace()?;
         if self.model != MODEL {
             return Err(fail("协议验证仅支持 Qwen LiveTranslate 3.8 指定模型"));
         }
